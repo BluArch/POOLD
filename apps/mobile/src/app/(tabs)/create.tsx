@@ -33,9 +33,11 @@ import {
 
 const HOUR = 3600000;
 const later = (h: number) => roundUp(new Date(Date.now() + h * HOUR));
-const STORES = ["Costco"] as const;
+const COSTCO_OPTION = "Costco - Langford Warehouse";
+const LANGFORD_WAREHOUSE = "langford warehouse";
+const STORES = [COSTCO_OPTION] as const;
 const STORE_IDS: Record<string, string> = {
-  Costco: "costco",
+  [COSTCO_OPTION]: "costco",
 };
 
 export default function Create() {
@@ -46,7 +48,7 @@ function DraftForm({ id }: { id?: string }) {
   const a = useAction();
   const [loaded, setLoaded] = useState(!id);
   const [name, setName] = useState(""),
-    [store, setStore] = useState("Costco"),
+    [store, setStore] = useState(COSTCO_OPTION),
     [retailerId, setRetailerId] = useState<string | null>("costco"),
     [locationId, setLocationId] = useState<string | null>(null),
     [branches, setBranches] = useState<StoreLocation[]>([]),
@@ -69,11 +71,8 @@ function DraftForm({ id }: { id?: string }) {
         const v = await api<OrderView>(`/orders/${id}`),
           o = v.order;
         setName(o.name);
-        setStore(
-          STORES.find((name) => STORE_IDS[name] === o.retailerId) ?? o.store,
-        );
-        setRetailerId(o.retailerId ?? null);
-        setLocationId(o.locationId ?? null);
+        setStore(COSTCO_OPTION);
+        setRetailerId("costco");
         setVisibility(o.visibility);
         setMax(o.maxMembers);
         setCadence(o.cadence);
@@ -109,10 +108,20 @@ function DraftForm({ id }: { id?: string }) {
       `/retailers/${encodeURIComponent(retailerId)}/locations`,
     )
       .then((data) => {
-        if (current) setBranches(data);
+        if (current) {
+          setBranches(data);
+          setLocationId(
+            data.find(
+              (branch) => branch.name.toLowerCase() === LANGFORD_WAREHOUSE,
+            )?.id ?? null,
+          );
+        }
       })
       .catch(() => {
-        if (current) setBranches([]);
+        if (current) {
+          setBranches([]);
+          setLocationId(null);
+        }
       });
     return () => {
       current = false;
@@ -165,8 +174,10 @@ function DraftForm({ id }: { id?: string }) {
   const save = () =>
     a.run(async () => {
       if (!name.trim()) throw new Error("Give the group a name.");
-      if (retailerId && !locationId)
-        throw new Error("Choose a branch for this store.");
+      if (!locationId)
+        throw new Error(
+          "Costco - Langford Warehouse is not available. Check your connection and try again.",
+        );
       if (problems.length) throw new Error(problems.join(" "));
       const b: OrderInput = {
         name,
@@ -240,28 +251,17 @@ function DraftForm({ id }: { id?: string }) {
           onChange={(next) => {
             setStore(next);
             setRetailerId(STORE_IDS[next] ?? null);
-            setLocationId(null);
+            setLocationId(
+              branches.find(
+                (branch) => branch.name.toLowerCase() === LANGFORD_WAREHOUSE,
+              )?.id ?? null,
+            );
             resetCatalogueItems();
           }}
         />
-        {!!retailerId && (
-          <Select
-            label="Location"
-            value={
-              branches.find((branch) => branch.id === locationId)?.name ?? ""
-            }
-            options={branches.map((branch) => branch.name)}
-            onChange={(next) => {
-              setLocationId(
-                branches.find((branch) => branch.name === next)?.id ?? null,
-              );
-              resetCatalogueItems();
-            }}
-          />
-        )}
-        {!!retailerId && !branches.length && (
+        {!!retailerId && !locationId && (
           <Text style={styles.muted}>
-            No branch registry is available for this store yet.
+            Costco - Langford Warehouse is not available.
           </Text>
         )}
         <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
