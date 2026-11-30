@@ -251,7 +251,7 @@ export default function Community() {
       )}
       {r.data && (
         <View>
-          <SectionTitle>Open groups</SectionTitle>
+          <SectionTitle>Discover groups</SectionTitle>
           {open.map((o, n) =>
             n === 0 ? (
               <TourTarget key={o.id} id="join-button">
