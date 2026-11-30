@@ -27,19 +27,20 @@ export async function seed(db: Pool) {
         `${key}@demo.poold.invalid`,
         name,
         await passwordHash(token()),
-        key === "maya",
+        key === "maya" || key === "jordan",
       ],
     );
-  // Keep other sample organizers as data actors, without demo sign-in access.
-  // Retire old demo sessions without deleting their orders or collection history.
+  await execute(db, "UPDATE users SET demo=TRUE WHERE id='demo-jordan'");
+  // Keep Alex and Priya as sample data actors, without demo sign-in access.
+  // Retire their old demo sessions without deleting orders or collection history.
   await transaction(db, async (c) => {
     await execute(
       c,
-      "DELETE s FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.id IN ('demo-jordan','demo-alex','demo-priya') AND u.demo=TRUE",
+      "DELETE s FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.id IN ('demo-alex','demo-priya') AND u.demo=TRUE",
     );
     await execute(
       c,
-      "UPDATE users SET demo=FALSE WHERE id IN ('demo-jordan','demo-alex','demo-priya')",
+      "UPDATE users SET demo=FALSE WHERE id IN ('demo-alex','demo-priya')",
     );
   });
   // Sample groups use sealed multipacks, so every share is clearly described
@@ -177,7 +178,7 @@ export async function seed(db: Pool) {
       "INSERT IGNORE INTO payment_methods(user_id,brand,last4,outcome) VALUES(?,?,?,'ok')",
       [`demo-${who}`, last4 === "4444" ? "Mastercard" : "Visa", last4],
     );
-  console.log("Demo account ready: Maya.");
+  console.log("Demo accounts ready: Maya and Jordan.");
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = database();

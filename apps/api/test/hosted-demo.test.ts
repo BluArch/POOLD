@@ -5,7 +5,7 @@ import { migrate } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createApp } from "../src/app.js";
 
-test("hosted demo: explicit opt-in seeds Maya and groups, keeps secure cookies and hides outbox", async () => {
+test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies and hides outbox", async () => {
   assert.ok(process.env.TEST_DATABASE_URL?.endsWith("/poold_test"));
   const db = database(process.env.TEST_DATABASE_URL);
   const keys = ["NODE_ENV", "HOSTED_DEMO_ENABLED", "DEMO_ENABLED"] as const;
@@ -51,6 +51,25 @@ test("hosted demo: explicit opt-in seeds Maya and groups, keeps secure cookies a
       "demo-maya",
     );
     assert.equal((await fetch(base + "/orders", { headers })).status, 200);
+    const jordanLogin = await fetch(base + "/auth/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId: "demo-jordan", native: true }),
+    });
+    assert.equal(jordanLogin.status, 200);
+    const jordan = await jordanLogin.json();
+    assert.equal(jordan.user.name, "Jordan L.");
+    const jordanHeaders = { Authorization: `Bearer ${jordan.token}` };
+    const jordanGroups = await (
+      await fetch(base + "/orders?scope=organizing", {
+        headers: jordanHeaders,
+      })
+    ).json();
+    assert.ok(
+      jordanGroups.some(
+        (group: { name: string }) => group.name === "Roommate restock",
+      ),
+    );
     const [groups] = await db.query(
       "SELECT name FROM orders WHERE organizer_id LIKE 'demo-%' AND status='open'",
     );
@@ -66,7 +85,7 @@ test("hosted demo: explicit opt-in seeds Maya and groups, keeps secure cookies a
     const other = await fetch(base + "/auth/demo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: "demo-jordan" }),
+      body: JSON.stringify({ userId: "demo-alex" }),
     });
     assert.equal(other.status, 400);
     delete process.env.HOSTED_DEMO_ENABLED;

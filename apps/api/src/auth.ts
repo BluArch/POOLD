@@ -267,7 +267,7 @@ export function auth(
   });
   if (options.demo)
     router.post("/auth/demo", network, async (req, res) => {
-      const uid = z.literal("demo-maya").parse(req.body.userId);
+      const uid = z.enum(["demo-maya", "demo-jordan"]).parse(req.body.userId);
       if (
         !(await first(db, "SELECT id FROM users WHERE id=? AND demo=TRUE", [
           uid,

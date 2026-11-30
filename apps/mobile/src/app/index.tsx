@@ -20,8 +20,11 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ScrollView } from "react-native";
 import { Onboarding } from "../components/Onboarding";
 import { getPref, setPref } from "../storage";
+import { ROLE_HOME, useRole } from "../role";
+type DemoAccount = "maya" | "jordan";
 export default function Home() {
   const s = useSession(),
+    role = useRole(),
     query = useLocalSearchParams<{
       order?: string;
       invite?: string;
@@ -34,7 +37,7 @@ export default function Home() {
     // Signed-out flow: landing page → one-time walkthrough → sign in / sign up.
     [stage, setStage] = useState<"landing" | "intro" | "form">("landing"),
     // After the walkthrough: open the form, or sign straight into the demo.
-    [afterIntro, setAfterIntro] = useState<"form" | "demo">("form"),
+    [afterIntro, setAfterIntro] = useState<"form" | DemoAccount>("form"),
     [seenIntro, setSeenIntro] = useState<boolean | null>(null),
     [forgot, setForgot] = useState(false),
     [error, setError] = useState(""),
@@ -55,15 +58,25 @@ export default function Home() {
     }
   };
   if (s.loading || seenIntro === null) return <Loading />;
-  const demo = () => run(() => s.login("/auth/demo", { userId: "demo-maya" }));
+  const demo = (account: DemoAccount) =>
+    run(async () => {
+      role.setRole(account === "jordan" ? "organizing" : "buying");
+      await s.login("/auth/demo", { userId: `demo-${account}` });
+    });
   /** Leave the landing page; the walkthrough shows only the first time. */
-  const next = (then: "login" | "register" | "demo") => {
+  const next = (then: "login" | "register" | DemoAccount) => {
     setError("");
     setMessage("");
-    if (then !== "demo") setMode(then);
-    setAfterIntro(then === "demo" ? "demo" : "form");
+    const demoAccount =
+      then === "maya" || then === "jordan" ? then : null;
+    if (then === "login" || then === "register") {
+      setMode(then);
+      setAfterIntro("form");
+    } else {
+      setAfterIntro(then);
+    }
     if (!seenIntro) setStage("intro");
-    else if (then === "demo") void demo();
+    else if (demoAccount) void demo(demoAccount);
     else setStage("form");
   };
   if (forgot)
@@ -88,7 +101,7 @@ export default function Home() {
                   ...(query.invite ? { invite: query.invite } : {}),
                 },
               }
-            : "/(tabs)/community"
+            : ROLE_HOME[role.role]
         }
       />
     );
@@ -117,7 +130,7 @@ export default function Home() {
     return (
       <Onboarding
         doneLabel={
-          afterIntro === "demo"
+          afterIntro !== "form"
             ? "Open the demo"
             : mode === "login"
               ? "Continue to sign in"
@@ -127,7 +140,7 @@ export default function Home() {
           void setPref("poold.onboarded", "yes");
           setSeenIntro(true);
           setStage("form");
-          if (afterIntro === "demo") void demo();
+          if (afterIntro !== "form") void demo(afterIntro);
         }}
       />
     );
@@ -284,7 +297,20 @@ export default function Home() {
               : "Create account"}
         </Button>
       </View>
-      {s.demoEnabled && <DemoCard busy={busy} onPress={() => void demo()} />}
+      {s.demoEnabled && (
+        <View style={{ gap: 12 }}>
+          <DemoCard
+            account="maya"
+            busy={busy}
+            onPress={() => void demo("maya")}
+          />
+          <DemoCard
+            account="jordan"
+            busy={busy}
+            onPress={() => void demo("jordan")}
+          />
+        </View>
+      )}
       <Pressable
         accessibilityRole="link"
         onPress={() => setStage("intro")}
@@ -414,11 +440,21 @@ function ForgotPassword({
 }
 
 /** Big, obvious way to look around without an account. */
-function DemoCard({ busy, onPress }: { busy: boolean; onPress: () => void }) {
+function DemoCard({
+  account,
+  busy,
+  onPress,
+}: {
+  account: DemoAccount;
+  busy: boolean;
+  onPress: () => void;
+}) {
+  const name = account === "maya" ? "Maya" : "Jordan";
+  const roleLabel = account === "maya" ? "Buyer side" : "Organizer side";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Try the demo as Maya, no account needed"
+      accessibilityLabel={`Try the demo as ${name} on the ${roleLabel.toLowerCase()}, no account needed`}
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => ({
@@ -446,7 +482,7 @@ function DemoCard({ busy, onPress }: { busy: boolean; onPress: () => void }) {
           <Text
             style={{ fontFamily: fonts.title, fontSize: 20, color: P.white }}
           >
-            M
+            {name[0]}
           </Text>
         </View>
         <View style={{ flex: 1 }}>
@@ -458,8 +494,10 @@ function DemoCard({ busy, onPress }: { busy: boolean; onPress: () => void }) {
           >
             NO ACCOUNT NEEDED
           </Text>
-          <Text style={type.cardTitle}>Try the demo as Maya</Text>
-          <Text style={type.mono}>Sample groups are ready to explore.</Text>
+          <Text style={type.cardTitle}>Try the demo as {name}</Text>
+          <Text style={type.mono}>
+            {roleLabel} · Sample groups are ready to explore.
+          </Text>
         </View>
       </View>
       <View
@@ -475,7 +513,7 @@ function DemoCard({ busy, onPress }: { busy: boolean; onPress: () => void }) {
       >
         <Ionicons name="play" size={16} color={P.white} />
         <Text style={[type.label, { color: P.white, fontSize: 15 }]}>
-          {busy ? "Opening…" : "Open the demo"}
+          {busy ? "Opening…" : `Open ${name}'s demo`}
         </Text>
       </View>
     </Pressable>
@@ -494,7 +532,7 @@ function Landing({
   demoEnabled: boolean;
   busy: boolean;
   error: string;
-  onNext: (then: "login" | "register" | "demo") => void;
+  onNext: (then: "login" | "register" | DemoAccount) => void;
 }) {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: roles.buying.header }}>
@@ -593,7 +631,18 @@ function Landing({
             </View>
           )}
           {demoEnabled && (
-            <DemoCard busy={busy} onPress={() => onNext("demo")} />
+            <View style={{ gap: 12 }}>
+              <DemoCard
+                account="maya"
+                busy={busy}
+                onPress={() => onNext("maya")}
+              />
+              <DemoCard
+                account="jordan"
+                busy={busy}
+                onPress={() => onNext("jordan")}
+              />
+            </View>
           )}
           <ErrorText message={error} />
           <Button onPress={() => onNext("register")}>Create an account</Button>

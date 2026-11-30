@@ -6,7 +6,7 @@ test("Phase B: drafts, validation, publish and private invite privacy", async ()
   const h = await setup();
   const { tokens: t, call } = h;
   try {
-    for (const userId of ["demo-jordan", "demo-alex", "demo-priya"]) {
+    for (const userId of ["demo-alex", "demo-priya"]) {
       assert.equal(
         (await call("/auth/demo", "POST", { userId, native: true })).status,
         400,

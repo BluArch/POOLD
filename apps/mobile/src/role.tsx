@@ -1,4 +1,10 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { roles, type Role } from "./theme";
 import { getPref, setPref } from "./storage";
 
@@ -21,12 +27,15 @@ const Context = createContext<RoleState>({
 
 export function RoleProvider({ children }: { children: React.ReactNode }) {
   const [role, setRoleState] = useState<Role>("buying");
+  const roleChanged = useRef(false);
   useEffect(() => {
     void getPref("poold.role").then((saved) => {
-      if (saved === "buying" || saved === "organizing") setRoleState(saved);
+      if (!roleChanged.current && (saved === "buying" || saved === "organizing"))
+        setRoleState(saved);
     });
   }, []);
   const setRole = (next: Role) => {
+    roleChanged.current = true;
     setRoleState(next);
     void setPref("poold.role", next);
   };
