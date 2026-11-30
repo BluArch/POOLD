@@ -158,19 +158,14 @@ export default function Community() {
               selected={frame === "soon"}
               onPress={() => setFrame(frame === "soon" ? "all" : "soon")}
             />
-            {[
-              ["Costco", "Costco"],
-              ["Walmart", "Walmart"],
-              ["Real Canadian Superstore", "Superstore"],
-            ].map(([value, label]) => (
-              <Chip
-                key={value}
-                dark
-                label={label}
-                selected={store === value}
-                onPress={() => setStore(store === value ? ANY_STORE : value)}
-              />
-            ))}
+            <Chip
+              dark
+              label="Costco"
+              selected={store === "Costco"}
+              onPress={() =>
+                setStore(store === "Costco" ? ANY_STORE : "Costco")
+              }
+            />
             <Chip
               dark
               label={`Filters${place !== ANY_PLACE || day !== "any" ? " · On" : ""}`}
@@ -188,7 +183,7 @@ export default function Community() {
         <Select
           label="Store"
           value={store}
-          options={[ANY_STORE, "Costco", "Walmart", "Real Canadian Superstore"]}
+          options={[ANY_STORE, "Costco"]}
           onChange={(v) => setStore(v || ANY_STORE)}
         />
         <Select

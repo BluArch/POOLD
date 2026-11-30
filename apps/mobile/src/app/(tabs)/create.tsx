@@ -33,17 +33,9 @@ import {
 
 const HOUR = 3600000;
 const later = (h: number) => roundUp(new Date(Date.now() + h * HOUR));
-const STORES = [
-  "Costco",
-  "Real Canadian Wholesale Club",
-  "Bulk Barn",
-  "Walmart",
-] as const;
+const STORES = ["Costco"] as const;
 const STORE_IDS: Record<string, string> = {
   Costco: "costco",
-  "Real Canadian Wholesale Club": "wholesale-club",
-  "Bulk Barn": "bulk-barn",
-  Walmart: "walmart",
 };
 
 export default function Create() {
@@ -251,7 +243,6 @@ function DraftForm({ id }: { id?: string }) {
             setLocationId(null);
             resetCatalogueItems();
           }}
-          allowOther
         />
         {!!retailerId && (
           <Select
