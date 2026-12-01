@@ -21,6 +21,12 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
     await assert.rejects(seed(db), /Hosted seeding requires/);
     process.env.HOSTED_DEMO_ENABLED = "true";
     await seed(db);
+    const [sampleGroup] = await db.query(
+      "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-maya'",
+    );
+    const group = (sampleGroup as { retailer_id: string; location_id: string }[])[0];
+    assert.equal(group.retailer_id, "costco");
+    assert.ok(group.location_id);
     const options = {
       production: true,
       otpSecret: "f".repeat(64),

@@ -8,6 +8,8 @@ The item picker shows each product once, with its name, pack size, and category.
 
 The committed demo seed generates 248 products and 520 branch offers in a local development database: 56 products each for Costco, Wholesale Club, and Walmart, plus 80 for Bulk Barn (including 24 weighted bulk foods). These names and prices are illustrative; they were not copied from retailer product feeds or observed at branches. The API, item picker, order cards, and share cards mark them as **class-project demo estimates**. No verified savings comparison is inferred. Demo offers have unknown stock and remain usable after their fixed fixture date because they are explicitly synthetic. They do not count as a successful full retailer sync.
 
+Demo-account sample groups use the Costco branch and eligible matching offers in the API's configured `DATABASE_URL` when present. A missing matching offer falls back to the built-in illustrative item; there is no separate connection from local development to production. Existing open demo groups with no branch are assigned the active Costco branch so buyers can search that branch's catalogue.
+
 A fresh clone or deployment has no branch products until explicitly populated. Run `npm run db:migrate` to apply catalogue migrations 013–016, then run the local-only, repeatable seed with `npm run catalogue:seed-demo -w @poold/api`. It refuses production and non-local database hosts. `npm run catalogue:status -w @poold/api` reports products, offers, and source coverage. Repeating the seed leaves product, offer, and observation counts unchanged.
 
 ## Verified branch registry

@@ -203,7 +203,7 @@ export function catalogue(db: Pool) {
   return r;
 }
 
-function packPrice(
+export function packPrice(
   price: number,
   basis: string,
   units: number,
