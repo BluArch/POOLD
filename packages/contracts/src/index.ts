@@ -921,6 +921,7 @@ export const itemFromUnits = (b: {
 export const requestInput = z.object({
   name: z.string().trim().min(1).max(100),
   note: z.string().trim().max(300).default(""),
+  catalogueProductId: z.string().uuid().optional(),
 });
 
 /**

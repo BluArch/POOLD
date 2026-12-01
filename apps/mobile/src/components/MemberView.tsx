@@ -369,6 +369,8 @@ function GroupRequests({
       <RequestForm
         path={`/orders/${v.order.id}/requests${suffix}`}
         onDone={r.refresh}
+        retailerId={v.order.retailerId ?? null}
+        locationId={v.order.locationId ?? null}
         submitLabel="Send request"
         placeholder="Canned chickpeas"
       />

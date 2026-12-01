@@ -10,6 +10,9 @@ import { notify } from "./notifications.js";
 import { fail, RATE_LIMIT_ERROR } from "./errors.js";
 import { requestInput } from "@poold/contracts";
 import type { Mail, MailSender } from "./mail.js";
+
+const COSTCO_ONLINE_REFERENCE = "costco-online-reference";
+
 export function communication(db: Pool, sendMail: MailSender, appUrl: string) {
   const r = Router();
   const target = (fallback: number) =>
@@ -130,9 +133,51 @@ export function communication(db: Pool, sendMail: MailSender, appUrl: string) {
       );
     if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
       fail(409, "GROUP_CLOSED", "This group is no longer taking requests.");
+    const request = requestInput.parse(req.body);
+    if (!request.catalogueProductId)
+      fail(
+        400,
+        "CATALOGUE_ITEM_REQUIRED",
+        "Choose an item from this group's store catalogue.",
+      );
+    if (!o.retailer_id || !o.location_id)
+      fail(
+        409,
+        "CATALOGUE_UNAVAILABLE",
+        "This group does not have a store catalogue available.",
+      );
+    const product = await first(
+      db,
+      `SELECT p.name FROM catalogue_products p
+      JOIN catalogue_sources s ON s.id=p.source_id
+      JOIN store_offers offer ON offer.product_id=p.id
+      JOIN store_locations l ON l.id=offer.location_id
+      WHERE p.id=? AND l.id=? AND l.active=TRUE AND l.retailer_id=s.retailer_id
+      AND s.retailer_id=? AND offer.active=TRUE AND offer.price_cents IS NOT NULL
+      AND (offer.availability IS NULL OR offer.availability<>'unavailable')
+      AND p.active=TRUE AND p.unit IS NOT NULL AND p.pack_units IS NOT NULL
+      AND (offer.orderable=TRUE OR (
+        s.retailer_id='costco' AND s.access_method=? AND l.channel='warehouse'
+        AND offer.seller_key='first-party' AND offer.price_basis='pack'
+        AND p.category IS NOT NULL
+      ))
+      LIMIT 1`,
+      [
+        request.catalogueProductId,
+        o.location_id,
+        o.retailer_id,
+        COSTCO_ONLINE_REFERENCE,
+      ],
+    );
+    if (!product)
+      fail(
+        409,
+        "CATALOGUE_ITEM_UNAVAILABLE",
+        "Choose an item from this group's store catalogue.",
+      );
     const rid = await createRequest(
       req.user!.id,
-      req.body,
+      { name: product.name, note: request.note },
       o.id,
       async (c, rid, name) =>
         notify(
