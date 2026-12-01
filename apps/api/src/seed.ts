@@ -1,10 +1,66 @@
 import { fileURLToPath } from "node:url";
 import type { Pool } from "mysql2/promise";
-import { insertDraft } from "./order-model.js";
+import { insertDraft, insertItems } from "./order-model.js";
 import { CATALOG, itemFromUnits, type ItemInput } from "@poold/contracts";
-import { database, execute, transaction, first } from "./db.js";
+import { database, execute, first, rows, transaction } from "./db.js";
 import { packPrice } from "./catalogue.js";
+import { notifyMembers } from "./notifications.js";
 import { passwordHash, token } from "./security.js";
+
+function sameSampleItems(current: any[], desired: ItemInput[]) {
+  const currentKeys = current
+    .map((item) =>
+      JSON.stringify([
+        item.name,
+        item.category,
+        item.pack_label,
+        item.share_label,
+        Number(item.shares_per_pack),
+        Number(item.pack_count),
+        Number(item.price_cents),
+        item.original_price_cents == null
+          ? null
+          : Number(item.original_price_cents),
+        item.reference_share_cents == null
+          ? null
+          : Number(item.reference_share_cents),
+        item.storage,
+        item.portioning,
+        item.unit ?? null,
+        item.pack_units == null ? null : Number(item.pack_units),
+        item.share_units == null ? null : Number(item.share_units),
+        item.offer_id ?? null,
+        item.offer_revision == null ? null : Number(item.offer_revision),
+      ]),
+    )
+    .sort();
+  const desiredKeys = desired
+    .map((item) =>
+      JSON.stringify([
+        item.name,
+        item.category,
+        item.packLabel,
+        item.shareLabel,
+        item.sharesPerPack,
+        item.packCount,
+        item.priceCents,
+        item.priceCents,
+        item.referenceShareCents,
+        item.storage,
+        item.portioning,
+        item.unit,
+        item.packUnits,
+        item.shareUnits,
+        item.offerId,
+        item.offerRevision,
+      ]),
+    )
+    .sort();
+  return (
+    currentKeys.length === desiredKeys.length &&
+    currentKeys.every((key, index) => key === desiredKeys[index])
+  );
+}
 
 export async function catalogueSampleItem(
   db: Pool,
@@ -181,7 +237,7 @@ export async function seed(db: Pool) {
   for (const [name, store, who, kind, items] of samples) {
     const existing = await first(
       db,
-      "SELECT id,status,deadline,retailer_id,location_id FROM orders WHERE name=? AND organizer_id=?",
+      "SELECT id,status,deadline,retailer_id,location_id,store,revision FROM orders WHERE name=? AND organizer_id=?",
       [name, `demo-${who}`],
     );
     // Financial history survives demo refreshes and process restarts.
@@ -197,21 +253,81 @@ export async function seed(db: Pool) {
       ))
     )
       continue;
-    // Keep sample groups that are still joinable or mid-way through (so a
-    // demo in progress isn't wiped). Replace ones that expired or finished,
-    // so every account always has open groups to browse.
+    // Keep the sample group and its memberships while it is active; reconcile
+    // its sample basket below. Recreate expired or finished groups.
     const stale =
       existing &&
       (["completed", "cancelled", "locked"].includes(existing.status) ||
         (existing.status === "open" &&
           new Date(existing.deadline).getTime() < Date.now() + 6 * 3600000));
+    const sampleItems = branch
+      ? await Promise.all(
+          items.map((item) => catalogueSampleItem(db, branch.id, item)),
+        )
+      : items;
     if (existing && !stale) {
-      if (branch && (!existing.retailer_id || !existing.location_id))
-        await execute(
+      if (branch && ["open", "draft"].includes(existing.status)) {
+        const currentItems = await rows(
           db,
-          "UPDATE orders SET store=?,retailer_id='costco',location_id=? WHERE id=?",
-          [branchStore, branch.id, existing.id],
+          `SELECT name,category,pack_label,share_label,shares_per_pack,pack_count,
+          price_cents,original_price_cents,reference_share_cents,storage,portioning,
+          unit,pack_units,share_units,offer_id,offer_revision
+          FROM order_items WHERE order_id=?`,
+          [existing.id],
         );
+        const itemsChanged = !sameSampleItems(currentItems, sampleItems);
+        const branchChanged =
+          existing.retailer_id !== "costco" ||
+          existing.location_id !== branch.id ||
+          existing.store !== branchStore;
+        if (itemsChanged || branchChanged) {
+          const nextRevision = Number(existing.revision) + 1;
+          await transaction(db, async (c) => {
+            if (itemsChanged) {
+              // Requests, claims, and approvals refer to the old sample basket.
+              await execute(c, "DELETE FROM product_requests WHERE order_id=?", [
+                existing.id,
+              ]);
+              await execute(
+                c,
+                "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'request:%'",
+                [existing.id],
+              );
+              await execute(
+                c,
+                "UPDATE payment_approvals SET status='revoked' WHERE order_id=? AND status='approved'",
+                [existing.id],
+              );
+              await execute(c, "DELETE FROM order_items WHERE order_id=?", [
+                existing.id,
+              ]);
+              await insertItems(c, existing.id, sampleItems, "costco", branch.id);
+              await execute(
+                c,
+                "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
+                [existing.id],
+              );
+              await execute(
+                c,
+                "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
+                [`demo-${who}`, existing.id],
+              );
+            }
+            await execute(
+              c,
+              "UPDATE orders SET store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
+              [branchStore, branch.id, nextRevision, existing.id],
+            );
+            if (itemsChanged)
+              await notifyMembers(
+                c,
+                existing.id,
+                "The demo sample items were refreshed. Your previous share claims and requests were reset; please review the group.",
+                `demo-items:${existing.id}:${nextRevision}`,
+              );
+          });
+        }
+      }
       continue;
     }
     if (existing) {
@@ -221,11 +337,6 @@ export async function seed(db: Pool) {
       await execute(db, "DELETE FROM orders WHERE id=?", [existing.id]);
     }
     const at = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
-    const sampleItems = branch
-      ? await Promise.all(
-          items.map((item) => catalogueSampleItem(db, branch.id, item)),
-        )
-      : items;
     await transaction(db, async (c) => {
       const oid = await insertDraft(
         c,
