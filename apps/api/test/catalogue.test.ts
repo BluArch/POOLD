@@ -91,6 +91,11 @@ test("branch catalogue search and linked item snapshots reject stale or cross-br
     );
     assert.equal(page.status, 200);
     assert.ok(page.body.items.some((x: any) => x.offerId === offer));
+    const shortSearch = await s.call(
+      `/catalogue/products?retailerId=costco&locationId=${branch}&query=Fi`,
+    );
+    assert.equal(shortSearch.status, 200);
+    assert.ok(shortSearch.body.items.some((x: any) => x.id === product));
     const elsewhere = await s.call(
       `/catalogue/products?retailerId=walmart&locationId=00000000-0000-4000-8000-000000003109`,
     );

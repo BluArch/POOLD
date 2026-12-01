@@ -1,7 +1,10 @@
 import React from "react";
 import { View, Text, Pressable, ScrollView } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import type { Status } from "@poold/contracts";
 import { palette as P, type, fonts, brand } from "../theme";
+
+type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
 /** Kept so older screens still compile; the new look has no torn-paper edges. */
 export function Zigzag(_: { color?: string; top?: boolean }) {
@@ -13,11 +16,13 @@ export function DottedLeader(_: { dark?: boolean }) {
 }
 export function Chip({
   label,
+  icon,
   selected,
   onPress,
   dark = false,
 }: {
   label: string;
+  icon?: IconName;
   selected?: boolean;
   onPress: () => void;
   dark?: boolean;
@@ -33,6 +38,9 @@ export function Chip({
       <View
         style={{
           minHeight: 36,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
           justifyContent: "center",
           paddingHorizontal: 14,
           paddingVertical: 7,
@@ -42,6 +50,13 @@ export function Chip({
           backgroundColor: selected ? P.chalk : P.paper,
         }}
       >
+        {icon && (
+          <Ionicons
+            name={icon}
+            size={16}
+            color={selected ? P.chalkText : P.ink}
+          />
+        )}
         <Text
           style={{
             ...type.label,

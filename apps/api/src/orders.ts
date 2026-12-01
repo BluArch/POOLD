@@ -28,6 +28,13 @@ export function orders(db: Pool) {
         pickup: z.string().max(160).optional(),
         date: z.iso.date().optional(),
         kind: z.enum(["community", "quick"]).optional(),
+        search: z.string().trim().min(1).max(120).optional(),
+        item: z.preprocess(
+          (value) =>
+            Array.isArray(value) ? value : value === undefined ? [] : [value],
+          z.array(z.string().trim().min(1).max(120)).max(10),
+        ),
+        itemMatch: z.enum(["any", "all"]).default("any"),
       })
       .parse(req.query);
     const clauses: string[] = [],
@@ -53,6 +60,26 @@ export function orders(db: Pool) {
     if (filter.pickup) {
       clauses.push("o.pickup_location LIKE ?");
       params.push(`%${filter.pickup}%`);
+    }
+    if (filter.search) {
+      clauses.push("LOCATE(LOWER(?),LOWER(o.name))>0");
+      params.push(filter.search);
+    }
+    const selectedItems = [...new Set(filter.item)];
+    if (selectedItems.length) {
+      if (filter.itemMatch === "all") {
+        for (const item of selectedItems) {
+          clauses.push(
+            "EXISTS(SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND oi.available=TRUE AND oi.name=?)",
+          );
+          params.push(item);
+        }
+      } else {
+        clauses.push(
+          `EXISTS(SELECT 1 FROM order_items oi WHERE oi.order_id=o.id AND oi.available=TRUE AND oi.name IN (${selectedItems.map(() => "?").join(",")}))`,
+        );
+        params.push(...selectedItems);
+      }
     }
     // A date filter is a Vancouver calendar date; MySQL timezone tables are not required.
     if (filter.date) {

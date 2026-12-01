@@ -111,8 +111,10 @@ export function catalogue(db: Pool) {
           q.query,
         );
       } else {
-        clauses.push("(p.gtin=? OR p.source_product_id=?)");
-        params.push(q.query, q.query);
+        clauses.push(
+          "(LOCATE(LOWER(?),LOWER(p.name))>0 OR LOCATE(LOWER(?),LOWER(p.brand))>0 OR LOCATE(LOWER(?),LOWER(p.source_category))>0 OR p.gtin=? OR p.source_product_id=?)",
+        );
+        params.push(q.query, q.query, q.query, q.query, q.query);
       }
     }
     const data = await rows(

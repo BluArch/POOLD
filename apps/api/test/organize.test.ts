@@ -135,3 +135,83 @@ test("Receipt previews: ordered first four available items and unchanged full le
     await h.close();
   }
 });
+
+test("Discover groups search by name and match any or all selected items", async () => {
+  const h = await setup();
+  try {
+    const alpha = "Filter Alpha Item";
+    const beta = "Filter Beta Item";
+    const gamma = "Filter Gamma Item";
+    const makeItem = (name: string) => ({
+      ...draft().items[0],
+      name,
+      category: "Pantry",
+    });
+    const both = await h.create(
+      draft({
+        name: "Saturday pantry restock",
+        items: [makeItem(alpha), makeItem(beta)],
+      }),
+    );
+    const onlyAlpha = await h.create(
+      draft({ name: "Weekend groceries", items: [makeItem(alpha)] }),
+    );
+    const onlyGamma = await h.create(
+      draft({ name: "Saturday snacks", items: [makeItem(gamma)] }),
+    );
+    await h.publish(both);
+    await h.publish(onlyAlpha);
+    await h.publish(onlyGamma);
+
+    const search = await h.call(
+      "/orders?scope=discover&search=SATURDAY",
+      "GET",
+      undefined,
+      h.tokens.jordan,
+    );
+    assert.deepEqual(
+      search.body
+        .filter((order: { id: string }) =>
+          [both, onlyAlpha, onlyGamma].includes(order.id),
+        )
+        .map((order: { id: string }) => order.id)
+        .sort(),
+      [both, onlyGamma].sort(),
+    );
+
+    const query = new URLSearchParams();
+    query.append("item", alpha);
+    query.append("item", beta);
+    const any = await h.call(
+      `/orders?scope=discover&${query.toString()}`,
+      "GET",
+      undefined,
+      h.tokens.jordan,
+    );
+    const all = await h.call(
+      `/orders?scope=discover&${query.toString()}&itemMatch=all`,
+      "GET",
+      undefined,
+      h.tokens.jordan,
+    );
+    assert.deepEqual(
+      any.body
+        .filter((order: { id: string }) =>
+          [both, onlyAlpha, onlyGamma].includes(order.id),
+        )
+        .map((order: { id: string }) => order.id)
+        .sort(),
+      [both, onlyAlpha].sort(),
+    );
+    assert.deepEqual(
+      all.body
+        .filter((order: { id: string }) =>
+          [both, onlyAlpha, onlyGamma].includes(order.id),
+        )
+        .map((order: { id: string }) => order.id),
+      [both],
+    );
+  } finally {
+    await h.close();
+  }
+});

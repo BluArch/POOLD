@@ -1,13 +1,21 @@
 import { palette as P } from "../../theme";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
-import { type OrderSummary, PICKUP_PLACES } from "@poold/contracts";
+import {
+  type CataloguePage,
+  type CatalogueResult,
+  type OrderSummary,
+  PICKUP_PLACES,
+  type StoreLocation,
+} from "@poold/contracts";
 import { TourTarget } from "../../components/Tour";
 import {
   Screen,
   Button,
   Choice,
+  ErrorText,
+  Field,
   styles,
   useResource,
   ResourceState,
@@ -15,12 +23,12 @@ import {
 } from "../../components/ui";
 import { OrderRow } from "../../components/OrderRow";
 import { Chip, ChipRow } from "../../components/Market";
-import { Sheet } from "../../components/Sheet";
 import { Select, DateTimeField } from "../../components/Pickers";
 import { useSession } from "../../session";
 import { useRole } from "../../role";
 import { Ionicons } from "@expo/vector-icons";
 import { type as T, brand } from "../../theme";
+import { api } from "../../api";
 
 export function SectionTitle({ children }: { children: string }) {
   return (
@@ -88,35 +96,287 @@ function HowItWorks() {
 
 type Frame = "all" | "soon";
 type Day = "any" | "today" | "tomorrow" | "pick";
-const ANY_STORE = "Any store",
-  ANY_PLACE = "Anywhere";
+type ItemMatch = "any" | "all";
+type FilterSelection = {
+  place: string;
+  day: Day;
+  picked: Date;
+  selectedItems: CatalogueResult[];
+  itemMatch: ItemMatch;
+};
+const MAX_FILTER_ITEMS = 10;
+const ANY_PLACE = "Anywhere";
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const pickupDate = (day: Day, picked: Date) =>
+  day === "today"
+    ? ymd(new Date())
+    : day === "tomorrow"
+      ? ymd(new Date(Date.now() + 86400000))
+      : day === "pick"
+        ? ymd(picked)
+        : "";
+
+function parseOrderLink(value: string) {
+  const match =
+    /(?:^|\/)(?:order|orders)\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})(?:[/?#]|$)/i.exec(
+      value,
+    );
+  if (!match) return null;
+  const invite = /[?&]invite=([^&#]*)/i.exec(value)?.[1];
+  if (invite && !/^[a-f0-9]{64}$/i.test(invite)) return null;
+  return { id: match[1], invite: invite?.toLowerCase() };
+}
+
+const looksLikeOrderLink = (value: string) =>
+  /(?:https?:\/\/|exp:\/\/|\/(?:order|orders)\/)/i.test(value);
 
 export default function Community() {
   const s = useSession(),
     role = useRole();
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false),
+    [searchOpen, setSearchOpen] = useState(false),
+    [searchDraft, setSearchDraft] = useState(""),
+    [searchTerm, setSearchTerm] = useState(""),
+    [searchError, setSearchError] = useState("");
   const [frame, setFrame] = useState<Frame>("all"),
-    [store, setStore] = useState(ANY_STORE),
     [place, setPlace] = useState(ANY_PLACE),
     [day, setDay] = useState<Day>("any"),
-    [picked, setPicked] = useState(new Date());
-  const date =
-    day === "today"
-      ? ymd(new Date())
-      : day === "tomorrow"
-        ? ymd(new Date(Date.now() + 86400000))
-        : day === "pick"
-          ? ymd(picked)
-          : "";
-  const query = `${store !== ANY_STORE ? `&store=${encodeURIComponent(store)}` : ""}${place !== ANY_PLACE ? `&pickup=${encodeURIComponent(place)}` : ""}${date ? `&date=${date}` : ""}`;
-  const r = useResource<OrderSummary[]>(`/orders?scope=discover${query}`);
+    [picked, setPicked] = useState(new Date()),
+    [selectedItems, setSelectedItems] = useState<CatalogueResult[]>([]),
+    [itemMatch, setItemMatch] = useState<ItemMatch>("any");
+  const [appliedFilters, setAppliedFilters] =
+    useState<FilterSelection | null>(null);
+  const [locationId, setLocationId] = useState<string | null>(null),
+    [locationLoading, setLocationLoading] = useState(false),
+    [locationError, setLocationError] = useState(""),
+    [catalogueSearch, setCatalogueSearch] = useState(""),
+    [catalogueItems, setCatalogueItems] = useState<CatalogueResult[]>([]),
+    [catalogueCursor, setCatalogueCursor] = useState<string | null>(null),
+    [catalogueBusy, setCatalogueBusy] = useState(false),
+    [catalogueError, setCatalogueError] = useState(""),
+    [catalogueListExpanded, setCatalogueListExpanded] = useState(false);
+  const catalogueVersion = useRef(0);
+  const activePlace = appliedFilters?.place ?? ANY_PLACE;
+  const activeDate = appliedFilters
+    ? pickupDate(appliedFilters.day, appliedFilters.picked)
+    : "";
+  const activeItems = appliedFilters?.selectedItems ?? [];
+  const activeMatch = appliedFilters?.itemMatch ?? "any";
+  const activeSearch = searchOpen ? searchTerm : "";
+  const hasDraftFilters =
+    place !== ANY_PLACE || day !== "any" || selectedItems.length > 0;
+  const query = new URLSearchParams({ scope: "discover" });
+  if (activePlace !== ANY_PLACE) query.set("pickup", activePlace);
+  if (activeDate) query.set("date", activeDate);
+  if (activeSearch) query.set("search", activeSearch);
+  for (const item of activeItems) query.append("item", item.name);
+  if (activeItems.length) query.set("itemMatch", activeMatch);
+  const r = useResource<OrderSummary[]>(`/orders?${query.toString()}`);
   const filtered =
-    store !== ANY_STORE ||
-    place !== ANY_PLACE ||
-    day !== "any" ||
-    frame !== "all";
+    activePlace !== ANY_PLACE ||
+    activeDate !== "" ||
+    frame !== "all" ||
+    activeSearch !== "" ||
+    activeItems.length > 0;
+
+  useEffect(() => {
+    if (!filtersOpen || locationId) return;
+    let current = true;
+    setLocationLoading(true);
+    setLocationError("");
+    void api<StoreLocation[]>("/retailers/costco/locations")
+      .then((locations) => {
+        const langford = locations.find(
+          (location) => location.name.toLowerCase() === "langford warehouse",
+        );
+        if (!langford)
+          throw new Error("Costco - Langford Warehouse is unavailable.");
+        if (current) setLocationId(langford.id);
+      })
+      .catch((e) => {
+        if (current)
+          setLocationError(
+            e instanceof Error ? e.message : "Could not load Costco locations.",
+          );
+      })
+      .finally(() => {
+        if (current) setLocationLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [filtersOpen, locationId]);
+
+  useEffect(() => {
+    const version = ++catalogueVersion.current;
+    setCatalogueItems([]);
+    setCatalogueCursor(null);
+    setCatalogueError("");
+    const hasSearch = catalogueSearch.trim().length > 0;
+    if (
+      !filtersOpen ||
+      !locationId ||
+      (!catalogueListExpanded && !hasSearch)
+    ) {
+      setCatalogueBusy(false);
+      return;
+    }
+    let current = true;
+    setCatalogueBusy(true);
+    const timer = setTimeout(() => {
+      void api<CataloguePage>(
+        `/catalogue/products?retailerId=costco&locationId=${encodeURIComponent(locationId)}&query=${encodeURIComponent(catalogueSearch.trim())}`,
+      )
+        .then((page) => {
+          if (current) {
+            setCatalogueItems(page.items);
+            setCatalogueCursor(page.nextCursor);
+            setCatalogueError("");
+          }
+        })
+        .catch((e) => {
+          if (current)
+            setCatalogueError(
+              e instanceof Error ? e.message : "Could not search Costco items.",
+            );
+        })
+        .finally(() => {
+          if (current) setCatalogueBusy(false);
+        });
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      if (catalogueVersion.current === version) catalogueVersion.current++;
+    };
+  }, [filtersOpen, locationId, catalogueSearch, catalogueListExpanded]);
+
+  const loadMoreCatalogue = async () => {
+    if (!catalogueCursor || catalogueBusy || !locationId) return;
+    const version = catalogueVersion.current;
+    setCatalogueBusy(true);
+    try {
+      const page = await api<CataloguePage>(
+        `/catalogue/products?retailerId=costco&locationId=${encodeURIComponent(locationId)}&query=${encodeURIComponent(catalogueSearch.trim())}&cursor=${encodeURIComponent(catalogueCursor)}`,
+      );
+      if (version !== catalogueVersion.current) return;
+      setCatalogueItems((current) => [...current, ...page.items]);
+      setCatalogueCursor(page.nextCursor);
+    } catch (e) {
+      if (version === catalogueVersion.current)
+        setCatalogueError(
+          e instanceof Error ? e.message : "Could not load more Costco items.",
+        );
+    } finally {
+      if (version === catalogueVersion.current) setCatalogueBusy(false);
+    }
+  };
+
+  const submitSearch = () => {
+    const value = searchDraft.trim();
+    const link = parseOrderLink(value);
+    if (link) {
+      setSearchError("");
+      setSearchOpen(false);
+      router.push({
+        pathname: "/(tabs)/order/[id]",
+        params: {
+          id: link.id,
+          ...(link.invite ? { invite: link.invite } : {}),
+        },
+      });
+      return;
+    }
+    if (looksLikeOrderLink(value)) {
+      setSearchError(
+        "Paste a valid POOLD group link, or search by group name.",
+      );
+      return;
+    }
+    if (value.length > 120) {
+      setSearchError("Group-name searches can be up to 120 characters.");
+      return;
+    }
+    setSearchError("");
+    setSearchTerm(value);
+  };
+
+  const resetFilter = () => {
+    setPlace(ANY_PLACE);
+    setDay("any");
+    setPicked(new Date());
+    setSelectedItems([]);
+    setItemMatch("any");
+    setAppliedFilters(null);
+    setCatalogueSearch("");
+    setCatalogueListExpanded(false);
+    setCatalogueError("");
+  };
+
+  const applyFilters = () => {
+    setAppliedFilters(
+      hasDraftFilters
+        ? {
+            place,
+            day,
+            picked,
+            selectedItems: [...selectedItems],
+            itemMatch,
+          }
+        : null,
+    );
+    setFiltersOpen(false);
+    setCatalogueListExpanded(false);
+  };
+
+  const clearAll = () => {
+    resetFilter();
+    setFrame("all");
+    setSearchDraft("");
+    setSearchTerm("");
+    setSearchError("");
+    setSearchOpen(false);
+    setFiltersOpen(false);
+  };
+
+  const toggleItem = (item: CatalogueResult) => {
+    const alreadySelected = selectedItems.some(
+      (selected) => selected.id === item.id,
+    );
+    if (!alreadySelected && selectedItems.length >= MAX_FILTER_ITEMS) {
+      setCatalogueError(`Choose up to ${MAX_FILTER_ITEMS} items.`);
+      return;
+    }
+    setCatalogueError("");
+    setSelectedItems((current) =>
+      current.some((selected) => selected.id === item.id)
+        ? current.filter((selected) => selected.id !== item.id)
+        : [...current, item],
+    );
+  };
+
+  const toggleSearch = () => {
+    setFiltersOpen(false);
+    setCatalogueListExpanded(false);
+    setSearchOpen((open) => !open);
+  };
+
+  const toggleFilters = () => {
+    setSearchOpen(false);
+    if (filtersOpen) setCatalogueListExpanded(false);
+    setFiltersOpen((open) => !open);
+  };
+
+  const toggleCatalogueList = () => {
+    const expanded = !catalogueListExpanded;
+    if (expanded && locationId) setCatalogueBusy(true);
+    setCatalogueListExpanded(expanded);
+  };
+
+  const showCatalogueItems =
+    catalogueListExpanded || catalogueSearch.trim().length > 0;
+  const searchSelected = searchOpen;
 
   const all = r.data ?? [];
   const others = all.filter((o) => o.organizerId !== s.user?.id);
@@ -146,94 +406,269 @@ export default function Community() {
             <Chip
               dark
               label="All"
-              selected={frame === "all" && store === ANY_STORE}
-              onPress={() => {
-                setFrame("all");
-                setStore(ANY_STORE);
-              }}
+              selected={frame === "all"}
+              onPress={clearAll}
             />
             <Chip
               dark
-              label="Closing soon"
+              icon="hourglass-outline"
+              label="Closes within 24h"
               selected={frame === "soon"}
               onPress={() => setFrame(frame === "soon" ? "all" : "soon")}
             />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Search groups by name or invite link"
+              accessibilityState={{ selected: searchSelected }}
+              onPress={toggleSearch}
+              style={{ minHeight: 44, justifyContent: "center" }}
+            >
+              <View
+                style={{
+                  minHeight: 36,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingHorizontal: 14,
+                  borderRadius: 999,
+                  backgroundColor: searchSelected ? P.chalk : P.paper,
+                }}
+              >
+                <Ionicons
+                  name="search-outline"
+                  size={16}
+                  color={searchSelected ? P.chalkText : P.ink}
+                />
+                <Text
+                  style={[
+                    T.label,
+                    {
+                      fontSize: 13,
+                      color: searchSelected ? P.chalkText : P.ink,
+                    },
+                  ]}
+                >
+                  Search
+                </Text>
+              </View>
+            </Pressable>
             <Chip
               dark
-              label="Costco"
-              selected={store === "Costco"}
-              onPress={() =>
-                setStore(store === "Costco" ? ANY_STORE : "Costco")
-              }
-            />
-            <Chip
-              dark
-              label={`Filters${place !== ANY_PLACE || day !== "any" ? " · On" : ""}`}
-              onPress={() => setFiltersOpen(true)}
+              icon="filter-outline"
+              label={`Filter${appliedFilters ? " · On" : ""}`}
+              selected={filtersOpen || appliedFilters !== null}
+              onPress={toggleFilters}
             />
           </ChipRow>
+          {searchOpen && (
+            <View style={{ gap: 8 }}>
+              <Field
+                label="Search runs"
+                value={searchDraft}
+                onChangeText={(value) => {
+                  setSearchDraft(value);
+                  setSearchError("");
+                }}
+                onSubmitEditing={submitSearch}
+                returnKeyType="search"
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Group name or invite link"
+              />
+              <ErrorText message={searchError} />
+              <View style={[styles.row, { flexWrap: "wrap" }]}>
+                <Button onPress={submitSearch}>
+                  Search
+                </Button>
+                {(searchTerm || searchDraft) !== "" && (
+                  <Button
+                    secondary
+                    onPress={() => {
+                      setSearchDraft("");
+                      setSearchTerm("");
+                      setSearchError("");
+                    }}
+                  >
+                    Clear search
+                  </Button>
+                )}
+              </View>
+            </View>
+          )}
+          {filtersOpen && (
+            <View style={[styles.section, { gap: 12, padding: 14 }]}>
+              <Text style={styles.h3}>Filter groups</Text>
+              <Text style={styles.label}>Filter by items</Text>
+              <Text style={styles.muted}>
+                Choose up to {MAX_FILTER_ITEMS} Costco items to find matching
+                groups.
+              </Text>
+              {selectedItems.length > 0 && (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.label}>Selected items</Text>
+                  <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+                    {selectedItems.map((item) => (
+                      <Choice
+                        key={item.id}
+                        label={`${item.name} ×`}
+                        selected
+                        onPress={() => toggleItem(item)}
+                      />
+                    ))}
+                  </View>
+                  <Text style={styles.label}>Match</Text>
+                  <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+                    <Choice
+                      label="Any selected item"
+                      selected={itemMatch === "any"}
+                      onPress={() => setItemMatch("any")}
+                    />
+                    <Choice
+                      label="All selected items"
+                      selected={itemMatch === "all"}
+                      onPress={() => setItemMatch("all")}
+                    />
+                  </View>
+                </View>
+              )}
+              <Field
+                label="Search Costco items"
+                value={catalogueSearch}
+                onChangeText={(value) => {
+                  setCatalogueSearch(value);
+                  setCatalogueError("");
+                  setCatalogueBusy(
+                    Boolean(
+                      locationId &&
+                        (catalogueListExpanded || value.trim().length > 0),
+                    ),
+                  );
+                }}
+                autoCapitalize="none"
+                placeholder="Type an item name"
+              />
+              {locationLoading && (
+                <Text style={styles.muted}>Loading Costco location...</Text>
+              )}
+              <ErrorText message={locationError || catalogueError} />
+              {!catalogueSearch.trim() && (
+                <Button
+                  secondary
+                  icon={
+                    catalogueListExpanded ? "chevron-up" : "list-outline"
+                  }
+                  onPress={toggleCatalogueList}
+                >
+                  {catalogueListExpanded
+                    ? "Hide possible items"
+                    : "Show list of possible items"}
+                </Button>
+              )}
+              {showCatalogueItems &&
+                catalogueItems.map((item) => {
+                  const selected = selectedItems.some(
+                    (current) => current.id === item.id,
+                  );
+                  return (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${selected ? "Remove" : "Add"} ${item.name} ${selected ? "from" : "to"} item filter`}
+                      accessibilityState={{ selected }}
+                      onPress={() => toggleItem(item)}
+                      style={[
+                        styles.row,
+                        {
+                          minHeight: 54,
+                          paddingVertical: 8,
+                          borderBottomWidth: 1,
+                          borderColor: P.line,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.h3}>{item.name}</Text>
+                        <Text style={styles.muted}>
+                          {item.packLabel} · {item.category}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name={
+                          selected ? "checkmark-circle" : "add-circle-outline"
+                        }
+                        size={22}
+                        color={selected ? brand.greenDeep : P.muted}
+                      />
+                    </Pressable>
+                  );
+                })}
+              {showCatalogueItems &&
+                !catalogueBusy &&
+                !locationLoading &&
+                !locationError &&
+                !catalogueError &&
+                catalogueItems.length === 0 && (
+                  <Text style={styles.muted}>
+                    {catalogueSearch.trim()
+                      ? "This item doesn't exist in the Costco catalogue."
+                      : "No possible items are available."}
+                  </Text>
+                )}
+              {showCatalogueItems && catalogueBusy && (
+                <Text style={styles.muted}>Looking for Costco items...</Text>
+              )}
+              {showCatalogueItems && catalogueCursor && (
+                <Button
+                  secondary
+                  disabled={catalogueBusy}
+                  onPress={() => void loadMoreCatalogue()}
+                >
+                  Load more items
+                </Button>
+              )}
+              <Select
+                label="Pickup place"
+                value={place}
+                options={[ANY_PLACE, ...PICKUP_PLACES.map((p) => p.name)]}
+                onChange={setPlace}
+              />
+              <Text style={styles.label}>Pickup day</Text>
+              <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+                {(
+                  [
+                    ["any", "Any day"],
+                    ["today", "Today"],
+                    ["tomorrow", "Tomorrow"],
+                    ["pick", "Pick a day"],
+                  ] as const
+                ).map(([v, label]) => (
+                  <Choice
+                    key={v}
+                    label={label}
+                    selected={day === v}
+                    onPress={() => setDay(v)}
+                  />
+                ))}
+              </View>
+              {day === "pick" && (
+                <DateTimeField
+                  label="Pickup day"
+                  value={picked}
+                  onChange={setPicked}
+                  min={new Date(new Date().setHours(0, 0, 0, 0))}
+                />
+              )}
+              {(hasDraftFilters || appliedFilters !== null) && (
+                <Button secondary onPress={resetFilter}>
+                  Turn filter off
+                </Button>
+              )}
+              <Button onPress={applyFilters}>Apply Filter</Button>
+            </View>
+          )}
         </View>
       }
     >
-      <Sheet
-        title="Filter groups"
-        visible={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-      >
-        <Select
-          label="Store"
-          value={store}
-          options={[ANY_STORE, "Costco"]}
-          onChange={(v) => setStore(v || ANY_STORE)}
-        />
-        <Select
-          label="Pickup place"
-          value={place}
-          options={[ANY_PLACE, ...PICKUP_PLACES.map((p) => p.name)]}
-          onChange={setPlace}
-        />
-        <Text style={styles.label}>Pickup day</Text>
-        <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
-          {(
-            [
-              ["any", "Any day"],
-              ["today", "Today"],
-              ["tomorrow", "Tomorrow"],
-              ["pick", "Pick a day"],
-            ] as const
-          ).map(([v, label]) => (
-            <Choice
-              key={v}
-              label={label}
-              selected={day === v}
-              onPress={() => setDay(v)}
-            />
-          ))}
-        </View>
-        {day === "pick" && (
-          <DateTimeField
-            label="Pickup day"
-            value={picked}
-            onChange={setPicked}
-            min={new Date(new Date().setHours(0, 0, 0, 0))}
-          />
-        )}
-        {filtered && (
-          <Button
-            secondary
-            onPress={() => {
-              setStore(ANY_STORE);
-              setPlace(ANY_PLACE);
-              setDay("any");
-              setFrame("all");
-            }}
-          >
-            Clear filters
-          </Button>
-        )}
-        <Button onPress={() => setFiltersOpen(false)}>Show groups</Button>
-      </Sheet>
-
       <ResourceState resource={r} />
       {r.data && joined.length === 0 && !filtered && <HowItWorks />}
       {joined.length > 0 && (
@@ -262,20 +697,12 @@ export default function Community() {
               title={filtered ? "No groups match" : "No open groups yet"}
               message={
                 filtered
-                  ? "Try clearing a filter."
+                  ? "Try changing the search or clearing a filter."
                   : "Check back soon, or start one yourself."
               }
             >
               {filtered ? (
-                <Button
-                  secondary
-                  onPress={() => {
-                    setStore(ANY_STORE);
-                    setPlace(ANY_PLACE);
-                    setDay("any");
-                    setFrame("all");
-                  }}
-                >
+                <Button secondary onPress={clearAll}>
                   Clear filters
                 </Button>
               ) : (

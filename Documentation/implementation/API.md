@@ -25,7 +25,7 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 
 | Method | Path | Input / result |
 | --- | --- | --- |
-| GET | `/orders` | `scope=discover|mine|organizing`, optional `store`, `pickup`, Vancouver calendar `date=YYYY-MM-DD`, `kind=community|quick` |
+| GET | `/orders` | `scope=discover|mine|organizing`, optional `store`, `pickup`, Vancouver calendar `date=YYYY-MM-DD`, `kind=community|quick`, case-insensitive group-name `search`, repeated `item` names matched against available order items, and `itemMatch=any|all` (defaults to `any`) |
 | POST | `/orders` | `OrderInput`; creates draft, never publishes implicitly; `{id}` |
 | GET | `/orders/:id` | `OrderView`; optional `?invite=...`; private draft is organizer-only |
 | PUT | `/orders/:id` | Complete `OrderInput`; organizer draft edits only |
