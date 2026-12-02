@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
 import { database, execute, rows, transaction } from "./db.js";
+import { fetchCostcoSubcategory } from "./costco-breadcrumb.js";
 import {
   costcoProductId,
   scrapeCostcoLangford,
@@ -223,6 +224,48 @@ async function loadCostcoProductIds(db: Pool) {
   return productIds;
 }
 
+// Refresh new products first, then revisit older observations in small batches.
+// Keep this separate from the stock transaction so network I/O holds no DB locks.
+export async function refreshCostcoSubcategories(db: Pool, readLabel = fetchCostcoSubcategory) {
+  const products = await rows(db, `
+    SELECT p.source_product_id,p.name,COALESCE((
+      SELECT po.evidence FROM store_offers o JOIN price_observations po ON po.offer_id=o.id
+      WHERE o.product_id=p.id AND po.evidence LIKE 'https://www.costco.ca/p/-%'
+      ORDER BY po.observed_at DESC LIMIT 1
+    ),t.product_url) AS product_link
+    FROM catalogue_products p
+    JOIN catalogue_sources s ON s.id=p.source_id
+    LEFT JOIN costco_product_subcategories t ON t.item_number=p.source_product_id
+    WHERE s.retailer_id='costco' AND s.access_method<>'synthetic-demo'
+      AND p.active=TRUE AND p.category IS NOT NULL
+      AND (t.checked_at IS NULL OR t.checked_at <= UTC_TIMESTAMP(3) - INTERVAL 14 DAY)
+    HAVING product_link IS NOT NULL
+    ORDER BY t.checked_at,p.source_product_id LIMIT 150`);
+  let verified = 0;
+  let unavailable = 0;
+  for (const product of products) {
+    if (!costcoProductId(product.product_link)) continue;
+    let label: string | null = null;
+    const observedAt = new Date();
+    try {
+      label = await readLabel(product.product_link);
+    } catch {
+      unavailable++;
+    }
+    await execute(db,
+      `INSERT INTO costco_product_subcategories(item_number,name,subcategory,product_url,checked_at)
+       VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE
+       name=IF(VALUES(checked_at)>=checked_at,VALUES(name),name),
+       subcategory=IF(VALUES(checked_at)>=checked_at,COALESCE(VALUES(subcategory),subcategory),subcategory),
+       product_url=IF(VALUES(checked_at)>=checked_at,VALUES(product_url),product_url),
+       checked_at=GREATEST(VALUES(checked_at),checked_at)`,
+      [product.source_product_id, product.name, label, product.product_link, observedAt],
+    );
+    if (label) verified++;
+  }
+  return { checked: products.length, verified, unavailable };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const url = process.env.COSTCO_LANGFORD_EXPORT_URL;
   const db = database();
@@ -250,6 +293,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         "Costco Langford refresh completed",
         await refreshCostcoLangford(db, input),
       );
+      console.log("Costco subcategories refreshed", await refreshCostcoSubcategories(db));
     }
   } finally {
     await db.end();

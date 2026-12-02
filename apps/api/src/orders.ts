@@ -8,6 +8,7 @@ import { notify, notifyMembers } from "./notifications.js";
 import { verified } from "./auth.js";
 import { fail } from "./errors.js";
 import { validateLocation, validateLinkedOrderOffers } from "./catalogue.js";
+import type { ReadCostcoSubcategories } from "./costco-subcategories.js";
 import {
   getOrder,
   owner,
@@ -17,7 +18,7 @@ import {
   insertItems,
   validateFuture,
 } from "./order-model.js";
-export function orders(db: Pool) {
+export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
   const r = Router();
   r.use("/orders", verified);
   r.get("/orders", async (req, res) => {
@@ -29,6 +30,7 @@ export function orders(db: Pool) {
         date: z.iso.date().optional(),
         kind: z.enum(["community", "quick"]).optional(),
         search: z.string().trim().min(1).max(120).optional(),
+        subcategory: z.string().trim().min(1).max(160).optional(),
         item: z.preprocess(
           (value) =>
             Array.isArray(value) ? value : value === undefined ? [] : [value],
@@ -64,6 +66,29 @@ export function orders(db: Pool) {
     if (filter.search) {
       clauses.push("LOCATE(LOWER(?),LOWER(o.name))>0");
       params.push(filter.search);
+    }
+    if (filter.subcategory) {
+      const catalogue = await readSubcategories();
+      const matches = catalogue.filter(p => p.subcategory === filter.subcategory);
+      if (!matches.length) {
+        res.json([]);
+        return;
+      }
+      // Older groups and online price estimates save names without a local
+      // product ID. Use an exact name only when its classification is unambiguous.
+      const otherNames = new Set(catalogue.filter(p => p.subcategory !== filter.subcategory)
+        .map(p => p.name.toLowerCase()));
+      const names = matches.map(p => p.name).filter(n => !otherNames.has(n.toLowerCase()));
+      clauses.push(
+        `(o.retailer_id='costco' OR (o.retailer_id IS NULL AND LOWER(TRIM(o.store))='costco'))
+         AND EXISTS(SELECT 1 FROM order_items oi
+          LEFT JOIN catalogue_products p ON p.id=oi.catalogue_product_id
+          LEFT JOIN catalogue_sources s ON s.id=p.source_id
+          WHERE oi.order_id=o.id AND oi.available=TRUE AND (
+            (s.retailer_id='costco' AND s.access_method<>'synthetic-demo' AND p.source_product_id IN (?))
+            OR (oi.catalogue_product_id IS NULL AND BINARY oi.name IN (?))))`,
+      );
+      params.push(matches.map(p => p.itemNumber), names.length ? names : [null]);
     }
     const selectedItems = [...new Set(filter.item)];
     if (selectedItems.length) {

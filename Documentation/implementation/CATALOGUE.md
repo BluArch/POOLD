@@ -12,6 +12,14 @@ With `npm run dev` and `NODE_ENV=development`, the local API reads Costco produc
 
 In production these same catalogue reads query the deployed API’s MySQL database directly. Sample baskets use available catalogue matches and omit missing products. A sample with no matches is skipped. Saved orders contain item snapshots. A hosted catalogue outage leaves existing local sample groups in place and shows an error on new catalogue searches.
 
+## Costco subcategories in Find a group
+
+Run `npm run db:migrate` when pulling the filter change. Migrations 018 and 019 create the Costco subcategory table and populate it from verified Costco.ca product breadcrumbs. Each observation retains the Costco item number, product name, final category label and source URL. The initial data provides categories for 1,705 distinct titles in the hosted catalogue.
+
+Find a group lists these labels alphabetically. It checks available items in Costco groups by retailer item number for linked offers, or by an exact, unambiguous product name for saved estimates. Local development reads the labels and product mapping from the deployed catalogue API and can use the local observations while that API is unavailable or awaiting deployment. Groups and accounts still use the local database.
+
+A Costco product export can supply the exact breadcrumb label as `costcoSubcategory`. The nightly Langford job also checks official product links in batches, prioritizing products without an observation, then revisiting older observations. A product needs a verified subcategory before it can match the filter.
+
 A fresh clone or deployment has no branch products until explicitly populated. Run `npm run db:migrate` to apply catalogue migrations 013–016, then run the local-only, repeatable seed with `npm run catalogue:seed-demo -w @poold/api`. It refuses production and non-local database hosts. `npm run catalogue:status -w @poold/api` reports products, offers, and source coverage. Repeating the seed leaves product, offer, and observation counts unchanged.
 
 ## Verified branch registry

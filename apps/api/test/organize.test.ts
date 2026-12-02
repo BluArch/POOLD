@@ -215,3 +215,66 @@ test("Discover groups search by name and match any or all selected items", async
     await h.close();
   }
 });
+
+test("Discover matches Costco's exact subcategory across the whole available basket", async () => {
+  const h = await setup();
+  try {
+    const item = (name: string, category: string) => ({
+      ...draft().items[0],
+      name,
+      category,
+    });
+    const snacks = item("Milk chocolate", "Snacks");
+    const milk = item("Fixture UHT milk", "Drinks & coffee");
+    const canned = item("Fixture evaporated milk", "Pantry");
+    await execute(h.db, `INSERT INTO costco_product_subcategories(item_number,name,subcategory,checked_at)
+      VALUES ('test-uht',?,'Shelf Stable Drinks',NOW()),('test-canned',?,'Baking',NOW())`, [milk.name, canned.name]);
+    const groups = [
+      draft({ store: "Costco", items: [snacks, canned] }),
+      draft({
+        store: "Costco",
+        items: [
+          ...["Apples", "Black beans", "Brown rice", "Coffee"].map((name) =>
+            item(name, "Pantry"),
+          ),
+          milk,
+        ],
+      }),
+      draft({ store: "Costco", items: [snacks, item("Unverified milk", "Shelf Stable Drinks"), milk] }),
+      draft({ store: "Costco", items: [milk], visibility: "private" }),
+      draft({ store: "Another store", items: [milk] }),
+    ];
+    const ids: string[] = [];
+    for (const group of groups) {
+      const id = await h.create(group);
+      await h.publish(id);
+      ids.push(id);
+    }
+    const [bakingGroup, costcoMilkGroup, snacksGroup, , otherStore] = ids;
+    await execute(
+      h.db,
+      "UPDATE order_items SET available=FALSE WHERE order_id=? AND name=?",
+      [snacksGroup, milk.name],
+    );
+
+    const matches = async (query: string) => {
+      const result = await h.call(
+        `/orders?scope=discover&${query}`,
+        "GET",
+        undefined,
+        h.tokens.jordan,
+      );
+      assert.equal(result.status, 200);
+      return ids.filter((id) =>
+        result.body.some((group: { id: string }) => group.id === id),
+      );
+    };
+    assert.deepEqual(await matches("subcategory=Shelf+Stable+Drinks"), [costcoMilkGroup]);
+    assert.deepEqual(await matches("subcategory=Baking&item=Milk+chocolate"), [bakingGroup]);
+    assert.deepEqual(await matches("subcategory=unknown"), []);
+    assert.deepEqual(await matches(""), [bakingGroup, costcoMilkGroup, snacksGroup, otherStore]);
+  } finally {
+    await execute(h.db, "DELETE FROM costco_product_subcategories WHERE item_number IN ('test-uht','test-canned')");
+    await h.close();
+  }
+});

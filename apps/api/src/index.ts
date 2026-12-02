@@ -6,7 +6,8 @@ import { dispatchPush, firebaseSender } from "./push.js";
 import { createApp } from "./app.js";
 import { seed } from "./seed.js";
 const db = database();
-const readCatalogue = catalogueReader(db, developmentCatalogueUrl());
+const hostedCatalogueUrl = developmentCatalogueUrl();
+const readCatalogue = catalogueReader(db, hostedCatalogueUrl);
 await db.query("SELECT 1");
 await assertPaymentSchema(db);
 // Refresh sample groups only when demo mode is explicitly enabled. Hosted demos
@@ -17,7 +18,7 @@ if (
     process.env.HOSTED_DEMO_ENABLED === "true")
 )
   await seed(db, readCatalogue);
-const app = createApp(db, { readCatalogue });
+const app = createApp(db, { readCatalogue, hostedCatalogueUrl });
 const server = app.listen(Number(process.env.PORT ?? 4000), "0.0.0.0", () =>
   console.log(`POOLD API ready on port ${process.env.PORT ?? 4000}`),
 );

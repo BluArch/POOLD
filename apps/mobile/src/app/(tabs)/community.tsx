@@ -98,6 +98,7 @@ type Frame = "all" | "soon";
 type Day = "any" | "today" | "tomorrow" | "pick";
 type ItemMatch = "any" | "all";
 type FilterSelection = {
+  subcategory: string;
   place: string;
   day: Day;
   picked: Date;
@@ -105,6 +106,21 @@ type FilterSelection = {
   itemMatch: ItemMatch;
 };
 const MAX_FILTER_ITEMS = 10;
+const ANY_SUBCATEGORY = "All subcategories";
+function CostcoSubcategoryFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const labels = useResource<string[]>("/catalogue/costco/subcategories");
+  return (
+    <View style={{ gap: 7 }}>
+      <Select
+        label="Costco subcategory"
+        value={value}
+        options={[ANY_SUBCATEGORY, ...(labels.data ?? [])]}
+        onChange={onChange}
+      />
+      <ResourceState resource={labels} />
+    </View>
+  );
+}
 const ANY_PLACE = "Anywhere";
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -140,6 +156,7 @@ export default function Community() {
     [searchTerm, setSearchTerm] = useState(""),
     [searchError, setSearchError] = useState("");
   const [frame, setFrame] = useState<Frame>("all"),
+    [subcategory, setSubcategory] = useState(ANY_SUBCATEGORY),
     [place, setPlace] = useState(ANY_PLACE),
     [day, setDay] = useState<Day>("any"),
     [picked, setPicked] = useState(new Date()),
@@ -157,6 +174,7 @@ export default function Community() {
     [catalogueError, setCatalogueError] = useState(""),
     [catalogueListExpanded, setCatalogueListExpanded] = useState(false);
   const catalogueVersion = useRef(0);
+  const activeSubcategory = appliedFilters?.subcategory ?? ANY_SUBCATEGORY;
   const activePlace = appliedFilters?.place ?? ANY_PLACE;
   const activeDate = appliedFilters
     ? pickupDate(appliedFilters.day, appliedFilters.picked)
@@ -165,8 +183,13 @@ export default function Community() {
   const activeMatch = appliedFilters?.itemMatch ?? "any";
   const activeSearch = searchOpen ? searchTerm : "";
   const hasDraftFilters =
-    place !== ANY_PLACE || day !== "any" || selectedItems.length > 0;
+    subcategory !== ANY_SUBCATEGORY ||
+    place !== ANY_PLACE ||
+    day !== "any" ||
+    selectedItems.length > 0;
   const query = new URLSearchParams({ scope: "discover" });
+  if (activeSubcategory !== ANY_SUBCATEGORY)
+    query.set("subcategory", activeSubcategory);
   if (activePlace !== ANY_PLACE) query.set("pickup", activePlace);
   if (activeDate) query.set("date", activeDate);
   if (activeSearch) query.set("search", activeSearch);
@@ -174,6 +197,7 @@ export default function Community() {
   if (activeItems.length) query.set("itemMatch", activeMatch);
   const r = useResource<OrderSummary[]>(`/orders?${query.toString()}`);
   const filtered =
+    activeSubcategory !== ANY_SUBCATEGORY ||
     activePlace !== ANY_PLACE ||
     activeDate !== "" ||
     frame !== "all" ||
@@ -303,6 +327,7 @@ export default function Community() {
   };
 
   const resetFilter = () => {
+    setSubcategory(ANY_SUBCATEGORY);
     setPlace(ANY_PLACE);
     setDay("any");
     setPicked(new Date());
@@ -318,6 +343,7 @@ export default function Community() {
     setAppliedFilters(
       hasDraftFilters
         ? {
+            subcategory,
             place,
             day,
             picked,
@@ -455,7 +481,13 @@ export default function Community() {
             <Chip
               dark
               icon="filter-outline"
-              label={`Filter${appliedFilters ? " · On" : ""}`}
+              label={
+                activeSubcategory !== ANY_SUBCATEGORY
+                  ? `Filter · ${activeSubcategory}`
+                  : appliedFilters
+                    ? "Filter · On"
+                    : "Filter"
+              }
               selected={filtersOpen || appliedFilters !== null}
               onPress={toggleFilters}
             />
@@ -498,6 +530,10 @@ export default function Community() {
           {filtersOpen && (
             <View style={[styles.section, { gap: 12, padding: 14 }]}>
               <Text style={styles.h3}>Filter groups</Text>
+              <CostcoSubcategoryFilter
+                value={subcategory}
+                onChange={setSubcategory}
+              />
               <Text style={styles.label}>Filter by items</Text>
               <Text style={styles.muted}>
                 Choose up to {MAX_FILTER_ITEMS} Costco items to find matching

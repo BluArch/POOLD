@@ -33,7 +33,9 @@ test("hosted Costco selections create, suggest and filter groups in the local da
     assert.equal(req.headers.authorization, undefined);
     assert.equal(req.headers.cookie, undefined);
     res.setHeader("Content-Type", "application/json");
-    if (url.pathname === "/catalogue/products/" + product.id) {
+    if (url.pathname === "/catalogue/costco/subcategories/products") {
+      res.end(JSON.stringify([{ itemNumber: "123456", name: product.name, subcategory: "Granola & Snack Bars" }]));
+    } else if (url.pathname === "/catalogue/products/" + product.id) {
       res.end(JSON.stringify({ name: product.name }));
     } else if (url.pathname === "/catalogue/products") {
       assert.equal(url.searchParams.get("locationId"), locationId);
@@ -77,6 +79,10 @@ test("hosted Costco selections create, suggest and filter groups in the local da
     h.tokens.jordan,
   );
   assert.ok(filtered.body.some((o: { id: string }) => o.id === group));
+  const labels = await h.call("/catalogue/costco/subcategories");
+  assert.deepEqual(labels.body, ["Granola & Snack Bars"]);
+  const categoryFiltered = await h.call("/orders?scope=discover&subcategory=Granola+%26+Snack+Bars", "GET", undefined, h.tokens.jordan);
+  assert.ok(categoryFiltered.body.some((o: { id: string }) => o.id === group));
   const suggest = () =>
     h.call(
       `/orders/${group}/requests`,
@@ -95,6 +101,6 @@ test("hosted Costco selections create, suggest and filter groups in the local da
   product.availability = "unavailable";
   assert.equal((await suggest()).body.error.code, "CATALOGUE_ITEM_UNAVAILABLE");
   assert.ok(
-    requests.every((path) => path.startsWith("GET /catalogue/products")),
+    requests.every((path) => path.startsWith("GET /catalogue/products") || path === "GET /catalogue/costco/subcategories/products"),
   );
 });

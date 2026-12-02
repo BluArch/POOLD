@@ -16,6 +16,7 @@ export async function setup(hostedCatalogueUrl?: string) {
     demo: true,
     sendMail: async () => {},
     readCatalogue: catalogueReader(db, hostedCatalogueUrl),
+    hostedCatalogueUrl,
   }).listen(0);
   const url = `http://127.0.0.1:${(server.address() as any).port}/api`;
   const call = async (

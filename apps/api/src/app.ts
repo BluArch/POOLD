@@ -14,6 +14,7 @@ import { fulfillment } from "./fulfillment.js";
 import { payments } from "./payments.js";
 import { claims } from "./claims.js";
 import { orders } from "./orders.js";
+import { costcoSubcategoryReader } from "./costco-subcategories.js";
 import { catalogue, catalogueReader, type ReadCatalogue } from "./catalogue.js";
 import { paymentRoutes } from "./payments/routes.js";
 import { stripeWebhook } from "./payments/webhook.js";
@@ -42,6 +43,7 @@ export function createApp(
     origin?: string;
     sendMail?: MailSender;
     readCatalogue?: ReadCatalogue;
+    hostedCatalogueUrl?: string;
   } = {},
 ) {
   const production =
@@ -56,6 +58,7 @@ export function createApp(
     "http://localhost:8081";
   const sendMail = options.sendMail ?? mailer(production);
   const readCatalogue = options.readCatalogue ?? catalogueReader(db);
+  const readSubcategories = costcoSubcategoryReader(db, options.hostedCatalogueUrl);
   const app = express();
   app.disable("x-powered-by");
   app.use(stripeWebhook(db, production));
@@ -139,7 +142,14 @@ export function createApp(
   app.use("/api", fulfillment(db));
   app.use("/api", payments(db));
   app.use("/api", claims(db));
-  app.use("/api", orders(db));
+  app.get("/api/catalogue/costco/subcategories", async (_req, res) => {
+    const products = await readSubcategories();
+    res.json([...new Set(products.map(p => p.subcategory))].sort((a, b) => a.localeCompare(b, "en-CA")));
+  });
+  app.get("/api/catalogue/costco/subcategories/products", async (_req, res) => {
+    res.json(await readSubcategories());
+  });
+  app.use("/api", orders(db, readSubcategories));
   app.use("/api", catalogue(db, readCatalogue));
   app.use("/api", paymentRoutes(db, production));
   if (demo && !production)

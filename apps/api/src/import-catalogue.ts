@@ -60,6 +60,8 @@ const productSchema = z.object({
   brand: z.string().max(120).nullable().default(null),
   name: z.string().min(1).max(200),
   sourceCategory: z.string().min(1).max(160),
+  // The final category in Costco's own product breadcrumb, when supplied.
+  costcoSubcategory: z.string().trim().min(1).max(160).optional(),
   imageUrl: z.url().max(1000).nullable().default(null),
   packLabel: z.string().max(120).nullable().default(null),
   unit: z.string().max(30).nullable().default(null),
@@ -172,6 +174,14 @@ async function promoteProduct(
     "SELECT id FROM catalogue_products WHERE source_id=? AND source_product_id=?",
     [sourceId, p.sourceProductId],
   );
+  if (category && m.retailerId === "costco" && m.accessMethod !== "synthetic-demo" && p.costcoSubcategory) {
+    await execute(db,
+      `INSERT INTO costco_product_subcategories(item_number,name,subcategory,checked_at)
+       VALUES(?,?,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE
+       name=VALUES(name),subcategory=VALUES(subcategory),checked_at=VALUES(checked_at)`,
+      [p.sourceProductId, p.name, p.costcoSubcategory],
+    );
+  }
   for (const o of p.offers) {
     const location = await first(
       db,
