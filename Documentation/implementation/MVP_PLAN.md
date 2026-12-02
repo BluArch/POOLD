@@ -94,7 +94,7 @@ Use these proposed defaults unless the user/team chooses otherwise:
 - **Group size:** default 6, hard maximum 10, as specified in FR-7. The supplied examples showing 43 members represent a different scale and must not silently override this rule. Validate a larger limit with the team before adopting it.
 - **Community versus quick split:** same underlying order model; a quick split contains one item and is presented separately in discovery.
 - **Recurring orders:** label an order with its intended cadence, but use manual duplication into a draft for the MVP. Do not imply automatic repetition is active.
-- **Requests:** keep product requests and voting, with an appropriate contextual entry point within the approved three-tab structure. Use a configurable interest target. The mockup's target of 30 is illustrative and may not suit a small pilot.
+- **Requests:** keep product requests and voting, with an appropriate contextual entry point within the approved three-tab structure. Group requests must select an active product from that group's store and branch catalogue; community-wide requests remain free-text. Use a configurable interest target. The mockup's target of 30 is illustrative and may not suit a small pilot.
 - **Unfilled packs:** show the shortfall and require an organizer decision before shopping. Do not imply that an incomplete pack is automatically purchased, cancelled or charged.
 - **Savings:** show only when a comparable reference price and quantity are entered; label it as an estimate and omit it otherwise.
 - **Pickup:** organizer verifies a single-use collection code and marks the order collected; provide a manual code-entry fallback to camera scanning.

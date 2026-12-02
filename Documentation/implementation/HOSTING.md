@@ -27,7 +27,7 @@ Only changes committed and pushed to `main` deploy. Local uncommitted changes ar
 
 ### Hosted class demo
 
-This hosted service explicitly enables the public Maya demo with both `DEMO_ENABLED=true` and `HOSTED_DEMO_ENABLED=true` in Render. Startup seeds Maya plus three supporting sample actors and four sample groups. Anyone can use the shared Maya demo account through the demo sign-in button. Production cookies, TLS, ordinary UVic sign-in rules, and email delivery remain enabled; the development email outbox is never exposed in production.
+This hosted service enables the public demo with both `DEMO_ENABLED=true` and `HOSTED_DEMO_ENABLED=true` in Render. Startup seeds four sample accounts and up to five sample groups, depending on catalogue availability. Jordan and Priya each organize a Saturday essentials group using the same Costco basket. Anyone can sign in with the shared Maya or Jordan demo account. Production cookies, TLS, ordinary UVic sign-in rules, and email delivery remain enabled. The email outbox is available only in development.
 
 To disable the hosted demo, set both flags to `false` and redeploy. Production defaults to denying demo access without the separate `HOSTED_DEMO_ENABLED=true` opt-in. Existing Maya demo sessions are ignored once demo access is disabled. Startup refreshes expired sample groups while retaining demo groups in progress; it does not delete ordinary user accounts or orders. Any one-time data cleanup is performed separately, never as a migration or deployment step.
 

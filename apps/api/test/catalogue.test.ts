@@ -3,12 +3,29 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { itemFromUnits } from "@poold/contracts";
 import { database, execute, first } from "../src/db.js";
-import { refreshCostcoLangford } from "../src/refresh-costco-langford.js";
+import { refreshCostcoLangford, refreshCostcoSubcategories } from "../src/refresh-costco-langford.js";
+import { costcoBreadcrumb } from "../src/costco-breadcrumb.js";
 import {
   costcoProductId,
   readCostcoTile,
 } from "../src/scrape-costco-langford.js";
 import { draft, setup } from "./helpers.js";
+
+test("Costco subcategories come from the matching product's breadcrumb", () => {
+  const origin = "https://www.costco.ca";
+  const url = origin + "/p/-/shelf-stable-milk/100547828";
+  const html = (names: string[]) => {
+    const list = { "@type": "BreadcrumbList", itemListElement: names.map((name, i) => ({
+      name, position: i + 1, item: origin + "/category-" + i + ".html",
+    })) };
+    return `<link rel="canonical" href="${url}"/><script id="BreadcrumbListSchema" type="application/ld+json">${JSON.stringify(list)}</script>`;
+  };
+  const source = html(["Grocery & Household", "Water & Beverages", "Shelf Stable Drinks"]);
+  assert.equal(costcoBreadcrumb(source, url), "Shelf Stable Drinks");
+  assert.equal(costcoBreadcrumb(source, origin + "/p/-/another-milk/999"), null);
+  assert.equal(costcoBreadcrumb(html(["Grocery & Household"]), url), null);
+  assert.equal(costcoBreadcrumb("<h1>Milk</h1>", url), null);
+});
 
 test("Costco tiles use the online price and only explicit Langford stock", () => {
   assert.equal(
@@ -91,6 +108,11 @@ test("branch catalogue search and linked item snapshots reject stale or cross-br
     );
     assert.equal(page.status, 200);
     assert.ok(page.body.items.some((x: any) => x.offerId === offer));
+    const shortSearch = await s.call(
+      `/catalogue/products?retailerId=costco&locationId=${branch}&query=Fi`,
+    );
+    assert.equal(shortSearch.status, 200);
+    assert.ok(shortSearch.body.items.some((x: any) => x.id === product));
     const elsewhere = await s.call(
       `/catalogue/products?retailerId=walmart&locationId=00000000-0000-4000-8000-000000003109`,
     );
@@ -392,6 +414,14 @@ test("Langford refresh tracks online price and warehouse stock independently", a
       [offer],
     );
     assert.equal(Number(observations?.n), 1);
+    const productLink = "https://www.costco.ca/p/-/fixture/100547828";
+    await execute(s.db, "UPDATE price_observations SET evidence=? WHERE offer_id=?", [productLink, offer]);
+    await refreshCostcoSubcategories(s.db, async url => {
+      assert.equal(url, productLink);
+      return "Shelf Stable Drinks";
+    });
+    const taxonomy = await first(s.db, "SELECT subcategory FROM costco_product_subcategories WHERE item_number=?", [itemNumber]);
+    assert.equal(taxonomy?.subcategory, "Shelf Stable Drinks");
 
     await execute(
       s.db,
@@ -407,6 +437,7 @@ test("Langford refresh tracks online price and warehouse stock independently", a
     assert.equal(afterRestock.availability, "available");
   } finally {
     try {
+      await execute(s.db, "DELETE FROM costco_product_subcategories WHERE item_number=?", [itemNumber]);
       await execute(s.db, "DELETE FROM price_observations WHERE offer_id=?", [
         offer,
       ]);

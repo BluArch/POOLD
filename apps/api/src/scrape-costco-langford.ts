@@ -15,13 +15,7 @@ const categories = [
   "/pet-supplies.html",
 ];
 
-export function costcoProductId(link: unknown) {
-  if (typeof link !== "string") return null;
-  const url = URL.parse(link);
-  return url?.origin === origin
-    ? (/^\/p\/-\/[^/]+\/(\d+)\/?$/.exec(url.pathname)?.[1] ?? null)
-    : null;
-}
+export { costcoProductId } from "./costco-breadcrumb.js";
 
 export function readCostcoTile(tile: {
   price?: string;

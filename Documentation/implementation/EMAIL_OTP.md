@@ -1,6 +1,6 @@
 # Email verification with a six-digit OTP
 
-Signup signs the user into a restricted, unverified session and opens the code-entry screen. The user enters the six-digit code from email to unlock community orders. Password sign-in returns unverified users to the same screen. Maya remains the only demo sign-in and is already verified.
+Signup signs the user into a restricted, unverified session and opens the code-entry screen. The user enters the six-digit code from email to unlock community orders. Password sign-in returns unverified users to the same screen. The Maya and Jordan demo sign-ins are already verified.
 
 Codes expire after **10 minutes**, allow **five incorrect guesses**, and are consumed once. A new code can be requested after **60 seconds**. Resending invalidates the preceding code and resets its guess count. Codes are generated with cryptographic randomness, preserve leading zeroes, and are stored as keyed HMACs bound to the user and challenge. Guess counters, resend timing, and verification consumption are serialized in MySQL transactions, so restarts and concurrent requests do not bypass them.
 

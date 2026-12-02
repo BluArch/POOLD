@@ -14,14 +14,17 @@ import {
   ErrorText,
   styles,
 } from "../components/ui";
-import { palette as P, type, brand, roles, fonts, shadow } from "../theme";
+import { palette as P, type, brand, roles, fonts } from "../theme";
 import { Segmented } from "../components/Sections";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ScrollView } from "react-native";
 import { Onboarding } from "../components/Onboarding";
 import { getPref, setPref } from "../storage";
+import { ROLE_HOME, useRole } from "../role";
+type DemoAccount = "maya" | "jordan";
 export default function Home() {
   const s = useSession(),
+    role = useRole(),
     query = useLocalSearchParams<{
       order?: string;
       invite?: string;
@@ -34,7 +37,7 @@ export default function Home() {
     // Signed-out flow: landing page → one-time walkthrough → sign in / sign up.
     [stage, setStage] = useState<"landing" | "intro" | "form">("landing"),
     // After the walkthrough: open the form, or sign straight into the demo.
-    [afterIntro, setAfterIntro] = useState<"form" | "demo">("form"),
+    [afterIntro, setAfterIntro] = useState<"form" | DemoAccount>("form"),
     [seenIntro, setSeenIntro] = useState<boolean | null>(null),
     [forgot, setForgot] = useState(false),
     [error, setError] = useState(""),
@@ -55,15 +58,24 @@ export default function Home() {
     }
   };
   if (s.loading || seenIntro === null) return <Loading />;
-  const demo = () => run(() => s.login("/auth/demo", { userId: "demo-maya" }));
+  const demo = (account: DemoAccount) =>
+    run(async () => {
+      role.setRole(account === "jordan" ? "organizing" : "buying");
+      await s.login("/auth/demo", { userId: `demo-${account}` });
+    });
   /** Leave the landing page; the walkthrough shows only the first time. */
-  const next = (then: "login" | "register" | "demo") => {
+  const next = (then: "login" | "register" | DemoAccount) => {
     setError("");
     setMessage("");
-    if (then !== "demo") setMode(then);
-    setAfterIntro(then === "demo" ? "demo" : "form");
+    const demoAccount = then === "maya" || then === "jordan" ? then : null;
+    if (then === "login" || then === "register") {
+      setMode(then);
+      setAfterIntro("form");
+    } else {
+      setAfterIntro(then);
+    }
     if (!seenIntro) setStage("intro");
-    else if (then === "demo") void demo();
+    else if (demoAccount) void demo(demoAccount);
     else setStage("form");
   };
   if (forgot)
@@ -88,7 +100,7 @@ export default function Home() {
                   ...(query.invite ? { invite: query.invite } : {}),
                 },
               }
-            : "/(tabs)/community"
+            : ROLE_HOME[role.role]
         }
       />
     );
@@ -117,7 +129,7 @@ export default function Home() {
     return (
       <Onboarding
         doneLabel={
-          afterIntro === "demo"
+          afterIntro !== "form"
             ? "Open the demo"
             : mode === "login"
               ? "Continue to sign in"
@@ -127,7 +139,7 @@ export default function Home() {
           void setPref("poold.onboarded", "yes");
           setSeenIntro(true);
           setStage("form");
-          if (afterIntro === "demo") void demo();
+          if (afterIntro !== "form") void demo(afterIntro);
         }}
       />
     );
@@ -284,7 +296,13 @@ export default function Home() {
               : "Create account"}
         </Button>
       </View>
-      {s.demoEnabled && <DemoCard busy={busy} onPress={() => void demo()} />}
+      {s.demoEnabled && (
+        <DemoAccounts
+          busy={busy}
+          label="Optional test accounts"
+          onSelect={(account) => void demo(account)}
+        />
+      )}
       <Pressable
         accessibilityRole="link"
         onPress={() => setStage("intro")}
@@ -413,71 +431,78 @@ function ForgotPassword({
   );
 }
 
-/** Big, obvious way to look around without an account. */
-function DemoCard({ busy, onPress }: { busy: boolean; onPress: () => void }) {
+function DemoAccounts({
+  busy,
+  label,
+  onSelect,
+}: {
+  busy: boolean;
+  label: string;
+  onSelect: (account: DemoAccount) => void;
+}) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={[type.mono, { color: P.muted }]}>{label}</Text>
+      <DemoCard account="maya" busy={busy} onPress={() => onSelect("maya")} />
+      <DemoCard
+        account="jordan"
+        busy={busy}
+        onPress={() => onSelect("jordan")}
+      />
+    </View>
+  );
+}
+
+function DemoCard({
+  account,
+  busy,
+  onPress,
+}: {
+  account: DemoAccount;
+  busy: boolean;
+  onPress: () => void;
+}) {
+  const name = account === "maya" ? "Maya" : "Jordan";
+  const roleLabel = account === "maya" ? "Buyer" : "Organizer";
+  const accent = account === "maya" ? brand.orange : roles.organizing.accent;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Try the demo as Maya, no account needed"
+      accessibilityLabel={`Try the ${roleLabel.toLowerCase()} demo as ${name}`}
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => ({
-        borderRadius: 22,
-        borderWidth: 2,
-        borderColor: brand.orange,
-        borderStyle: "dashed",
-        backgroundColor: "#FFF7F2",
-        padding: 16,
+        flexDirection: "row",
+        alignItems: "center",
         gap: 12,
+        minHeight: 60,
+        borderRadius: 18,
+        borderWidth: 1.5,
+        borderColor: accent,
+        backgroundColor: P.paper,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
         opacity: busy ? 0.6 : pressed ? 0.85 : 1,
       })}
     >
-      <View style={[styles.row, { gap: 12 }]}>
-        <View
-          style={{
-            width: 48,
-            height: 48,
-            borderRadius: 24,
-            backgroundColor: brand.orange,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Text
-            style={{ fontFamily: fonts.title, fontSize: 20, color: P.white }}
-          >
-            M
-          </Text>
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text
-            style={[
-              type.mono,
-              { color: brand.orangeDeep, fontFamily: fonts.label },
-            ]}
-          >
-            NO ACCOUNT NEEDED
-          </Text>
-          <Text style={type.cardTitle}>Try the demo as Maya</Text>
-          <Text style={type.mono}>Sample groups are ready to explore.</Text>
-        </View>
-      </View>
       <View
         style={{
-          backgroundColor: P.ink,
-          borderRadius: 999,
-          minHeight: 48,
-          flexDirection: "row",
-          gap: 8,
+          width: 38,
+          height: 38,
+          borderRadius: 19,
+          backgroundColor: accent,
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <Ionicons name="play" size={16} color={P.white} />
-        <Text style={[type.label, { color: P.white, fontSize: 15 }]}>
-          {busy ? "Opening…" : "Open the demo"}
+        <Text style={{ fontFamily: fonts.title, fontSize: 18, color: P.white }}>
+          {name[0]}
         </Text>
       </View>
+      <Text style={[type.label, { flex: 1 }]}>
+        {name} · {roleLabel}
+      </Text>
+      <Ionicons name="chevron-forward" size={18} color={accent} />
     </Pressable>
   );
 }
@@ -494,7 +519,7 @@ function Landing({
   demoEnabled: boolean;
   busy: boolean;
   error: string;
-  onNext: (then: "login" | "register" | "demo") => void;
+  onNext: (then: "login" | "register" | DemoAccount) => void;
 }) {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: roles.buying.header }}>
@@ -546,30 +571,23 @@ function Landing({
             <View style={[styles.row, { gap: 8, flexWrap: "wrap" }]}>
               {[
                 ["people-outline", "Join a group"],
-                ["pie-chart-outline", "Pick a share"],
+                ["pie-chart-outline", "Select your shares"],
                 ["bag-check-outline", "Pick it up"],
               ].map(([icon, label]) => (
-                <View
-                  key={label}
-                  style={[
-                    styles.row,
-                    {
-                      gap: 6,
-                      backgroundColor: P.paper,
-                      borderRadius: 999,
-                      paddingVertical: 7,
-                      paddingHorizontal: 12,
-                      ...shadow,
-                      shadowOpacity: 0.05,
-                    },
-                  ]}
-                >
+                <View key={label} style={[styles.row, { gap: 6 }]}>
                   <Ionicons
                     name={icon as React.ComponentProps<typeof Ionicons>["name"]}
                     size={15}
-                    color={P.ink}
+                    color={roles.buying.headerMuted}
                   />
-                  <Text style={[type.label, { fontSize: 13 }]}>{label}</Text>
+                  <Text
+                    style={[
+                      type.body,
+                      { fontSize: 13, color: roles.buying.headerMuted },
+                    ]}
+                  >
+                    {label}
+                  </Text>
                 </View>
               ))}
             </View>
@@ -593,7 +611,11 @@ function Landing({
             </View>
           )}
           {demoEnabled && (
-            <DemoCard busy={busy} onPress={() => onNext("demo")} />
+            <DemoAccounts
+              busy={busy}
+              label="Optional test accounts to try before signing up!"
+              onSelect={(account) => onNext(account)}
+            />
           )}
           <ErrorText message={error} />
           <Button onPress={() => onNext("register")}>Create an account</Button>

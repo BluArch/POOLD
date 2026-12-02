@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { CATALOG, itemFromUnits } from "@poold/contracts";
+import { execute } from "../src/db.js";
 import { setup, draft } from "./helpers.js";
 
 const kd = CATALOG.find((c) => c.key === "kd-24")!;
@@ -47,6 +49,13 @@ test("Requests: creators edit/delete their own, groups take requests while open"
   const h = await setup();
   const { call, tokens: t } = h;
   const cola = `Cola ${Date.now()}`;
+  const source = randomUUID();
+  const products = [
+    { id: randomUUID(), offer: randomUUID(), sourceId: "request-tomatoes", name: "Aylmer diced tomatoes" },
+    { id: randomUUID(), offer: randomUUID(), sourceId: "request-cola", name: cola },
+    { id: randomUUID(), offer: randomUUID(), sourceId: "request-unavailable", name: "Out of stock pasta" },
+  ];
+  const branch = "00000000-0000-4000-8000-000000000256";
   try {
     // Community request: only the creator may edit or delete it.
     const name = `Oat milk ${Date.now()}`;
@@ -84,8 +93,45 @@ test("Requests: creators edit/delete their own, groups take requests while open"
     );
 
     // Group requests.
+    await execute(
+      h.db,
+      `INSERT INTO catalogue_sources(id,retailer_id,name,channel,access_method,coverage_note,rights_note)
+      VALUES(?, 'costco', ?, 'warehouse', 'test fixture', 'request test', 'test only')`,
+      [source, source],
+    );
+    for (const [index, product] of products.entries()) {
+      await execute(
+        h.db,
+        `INSERT INTO catalogue_products(id,source_id,source_product_id,name,source_category,category,pack_label,unit,pack_units,unit_detail)
+        VALUES(?,?,?,?,'Grocery',?,'12 cans','can',12,'355 mL each')`,
+        [
+          product.id,
+          source,
+          product.sourceId,
+          product.name,
+          index === 0 ? "Canned goods" : "Drinks & coffee",
+        ],
+      );
+      await execute(
+        h.db,
+        `INSERT INTO store_offers(id,source_id,product_id,location_id,source_offer_id,price_basis,price_cents,tax_included,orderable,availability,observed_at)
+        VALUES(?,?,?,?,?,'pack',1200,TRUE,TRUE,?,UTC_TIMESTAMP(3))`,
+        [
+          product.offer,
+          source,
+          product.id,
+          branch,
+          product.sourceId,
+          index === 2 ? "unavailable" : "available",
+        ],
+      );
+    }
     const oid = await h.create(
-      draft({ items: [itemFromUnits({ ...kd, shareUnits: 4, packCount: 1 })] }),
+      draft({
+        items: [itemFromUnits({ ...kd, shareUnits: 4, packCount: 1 })],
+        retailerId: "costco",
+        locationId: branch,
+      }),
     );
     // Not while it is a draft.
     assert.equal(
@@ -100,17 +146,37 @@ test("Requests: creators edit/delete their own, groups take requests while open"
         .status,
       409,
     );
+    const freeText = await call(
+      `/orders/${oid}/requests`,
+      "POST",
+      { name: "A product not from the catalogue" },
+      t.jordan,
+    );
+    assert.equal(freeText.status, 400);
+    assert.equal(freeText.body.error.code, "CATALOGUE_ITEM_REQUIRED");
+    const unavailable = await call(
+      `/orders/${oid}/requests`,
+      "POST",
+      { name: products[2].name, catalogueProductId: products[2].id },
+      t.jordan,
+    );
+    assert.equal(unavailable.status, 409);
+    assert.equal(unavailable.body.error.code, "CATALOGUE_ITEM_UNAVAILABLE");
     const g = await call(
       `/orders/${oid}/requests`,
       "POST",
-      { name: "Aylmer diced tomatoes", note: "2 cans would be great" },
+      {
+        name: "A product not from the catalogue",
+        catalogueProductId: products[0].id,
+        note: "2 cans would be great",
+      },
       t.jordan,
     );
     assert.equal(g.status, 201);
     const g2 = await call(
       `/orders/${oid}/requests`,
       "POST",
-      { name: cola },
+      { name: cola, catalogueProductId: products[1].id },
       t.alex,
     );
     // Same name may exist both community-wide and inside a group.
@@ -122,6 +188,10 @@ test("Requests: creators edit/delete their own, groups take requests while open"
       await call(`/orders/${oid}/requests`, "GET", undefined, t.maya)
     ).body;
     assert.equal(groupList.length, 2);
+    assert.equal(
+      groupList.find((request: any) => request.id === g.body.id).name,
+      "Aylmer diced tomatoes",
+    );
     assert.ok(
       !(await call("/requests", "GET", undefined, t.maya)).body.some(
         (x: any) => x.id === g.body.id,
@@ -210,6 +280,20 @@ test("Requests: creators edit/delete their own, groups take requests while open"
       409,
     );
   } finally {
+    const fixtureSources =
+      "SELECT id FROM catalogue_sources WHERE coverage_note='request test'";
+    await execute(
+      h.db,
+      `DELETE FROM store_offers WHERE source_id IN (${fixtureSources})`,
+    );
+    await execute(
+      h.db,
+      `DELETE FROM catalogue_products WHERE source_id IN (${fixtureSources})`,
+    );
+    await execute(
+      h.db,
+      "DELETE FROM catalogue_sources WHERE coverage_note='request test'",
+    );
     await h.close();
   }
 });

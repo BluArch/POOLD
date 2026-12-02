@@ -10,7 +10,14 @@ import { notify } from "./notifications.js";
 import { fail, RATE_LIMIT_ERROR } from "./errors.js";
 import { requestInput } from "@poold/contracts";
 import type { Mail, MailSender } from "./mail.js";
-export function communication(db: Pool, sendMail: MailSender, appUrl: string) {
+import type { ReadCatalogue } from "./catalogue.js";
+
+export function communication(
+  db: Pool,
+  sendMail: MailSender,
+  appUrl: string,
+  readCatalogue: ReadCatalogue,
+) {
   const r = Router();
   const target = (fallback: number) =>
     process.env.REQUEST_INTEREST_TARGET
@@ -130,9 +137,36 @@ export function communication(db: Pool, sendMail: MailSender, appUrl: string) {
       );
     if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
       fail(409, "GROUP_CLOSED", "This group is no longer taking requests.");
+    const request = requestInput.parse(req.body);
+    if (!request.catalogueProductId)
+      fail(
+        400,
+        "CATALOGUE_ITEM_REQUIRED",
+        "Choose an item from this group's store catalogue.",
+      );
+    if (!o.retailer_id || !o.location_id)
+      fail(
+        409,
+        "CATALOGUE_UNAVAILABLE",
+        "This group does not have a store catalogue available.",
+      );
+    const page = await readCatalogue({
+      retailerId: o.retailer_id,
+      locationId: o.location_id,
+      productId: request.catalogueProductId,
+    });
+    const product = page.items.find(
+      (item) => item.availability !== "unavailable",
+    );
+    if (!product)
+      fail(
+        409,
+        "CATALOGUE_ITEM_UNAVAILABLE",
+        "Choose an item from this group's store catalogue.",
+      );
     const rid = await createRequest(
       req.user!.id,
-      req.body,
+      { name: product.name, note: request.note },
       o.id,
       async (c, rid, name) =>
         notify(

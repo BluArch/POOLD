@@ -299,6 +299,8 @@ export function Select({
   const [open, setOpen] = useState(false);
   const isOther = allowOther && !!value && !options.includes(value);
   const [other, setOther] = useState(isOther);
+  const longList = options.length > 12;
+  const Menu = longList ? ScrollView : View;
   return (
     <View style={{ gap: 7 }}>
       <Text style={styles.label}>{label}</Text>
@@ -327,13 +329,15 @@ export function Select({
         />
       </Pressable>
       {open && (
-        <View
+        <Menu
           accessibilityRole="menu"
+          {...(longList ? { nestedScrollEnabled: true, keyboardShouldPersistTaps: "handled" as const } : {})}
           style={{
+            maxHeight: longList ? 320 : undefined,
             borderWidth: 1,
             borderColor: P.line,
             borderRadius: 8,
-            overflow: "hidden",
+            overflow: longList ? undefined : "hidden",
           }}
         >
           {[...options, ...(allowOther ? ["Other"] : [])].map((o) => {
@@ -373,7 +377,7 @@ export function Select({
               </Pressable>
             );
           })}
-        </View>
+        </Menu>
       )}
       {other && (
         <Field

@@ -16,7 +16,7 @@ Errors have `{ "error": { "code": "CAPACITY", "message": "...", "details": [] } 
 | GET | `/auth/verification` | Own code expiry, resend deadline, guesses remaining and delivery state |
 | POST | `/auth/resend` | Signed-in unverified user; sends a fresh code after a 60-second cooldown |
 | POST | `/auth/logout` | Revokes the current session |
-| POST | `/auth/demo` | Development only; `{userId:"demo-maya",native?}`; Maya is the only demo sign-in |
+| POST | `/auth/demo` | Demo mode only; `{userId,native?}` accepts `demo-maya` or `demo-jordan`; Maya opens on the buyer side and Jordan on the organizer side |
 | GET/PATCH | `/profile` | Own profile; PATCH `{name,photo}` where photo is a small PNG/JPEG/WebP data URL or null |
 
 Sessions expire after 7 days. Passwords use salted scrypt; session tokens are hashed; email codes are stored as keyed HMACs bound to the account and challenge. Public user objects expose only the authenticated user's email. Organizer packing views contain display names, photos, verification badges and completed-order counts, never member emails or collection codes.
@@ -25,7 +25,7 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 
 | Method | Path | Input / result |
 | --- | --- | --- |
-| GET | `/orders` | `scope=discover|mine|organizing`, optional `store`, `pickup`, Vancouver calendar `date=YYYY-MM-DD`, `kind=community|quick` |
+| GET | `/orders` | `scope=discover\|mine\|organizing`, optional `store`, `pickup`, Vancouver calendar `date=YYYY-MM-DD`, `kind=community\|quick`, case-insensitive group-name `search`, repeated `item` names and repeated Costco `subcategory` labels matched against available order items. `itemMatch` and `subcategoryMatch` independently accept `any` (default) or `all`. |
 | POST | `/orders` | `OrderInput`; creates draft, never publishes implicitly; `{id}` |
 | GET | `/orders/:id` | `OrderView`; optional `?invite=...`; private draft is organizer-only |
 | PUT | `/orders/:id` | Complete `OrderInput`; organizer draft edits only |

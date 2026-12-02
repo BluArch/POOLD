@@ -5,15 +5,19 @@ import { migrate } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { passwordHash, token } from "../src/security.js";
 import { createApp } from "../src/app.js";
+import { catalogueReader } from "../src/catalogue.js";
 import type { OrderInput } from "@poold/contracts";
-export async function setup() {
+export async function setup(hostedCatalogueUrl?: string) {
   assert.ok(process.env.TEST_DATABASE_URL?.endsWith("/poold_test"));
   const db = database(process.env.TEST_DATABASE_URL);
   await migrate(db);
   await seed(db);
-  const server = createApp(db, { demo: true, sendMail: async () => {} }).listen(
-    0,
-  );
+  const server = createApp(db, {
+    demo: true,
+    sendMail: async () => {},
+    readCatalogue: catalogueReader(db, hostedCatalogueUrl),
+    hostedCatalogueUrl,
+  }).listen(0);
   const url = `http://127.0.0.1:${(server.address() as any).port}/api`;
   const call = async (
     path: string,

@@ -21,6 +21,7 @@ test("authorized full export retains all categories, is idempotent and fails clo
       sourceProductId: "FOOD-1",
       name: "Fixture rice",
       sourceCategory: "Rice",
+      costcoSubcategory: "Fixture retailer subcategory",
       packLabel: "1 bag",
       unit: "bag",
       packUnits: 1,
@@ -94,6 +95,8 @@ test("authorized full export retains all categories, is idempotent and fails clo
     );
     await importCatalogue(s.db, manifest, file);
     await importCatalogue(s.db, manifest, file);
+    const subcategories = await s.call("/catalogue/costco/subcategories");
+    assert.ok(subcategories.body.includes("Fixture retailer subcategory"));
     const source = await first(
       s.db,
       "SELECT id FROM catalogue_sources WHERE retailer_id='costco' AND name=?",
@@ -175,6 +178,7 @@ test("authorized full export retains all categories, is idempotent and fails clo
     await s.close();
     const db = database(process.env.TEST_DATABASE_URL);
     try {
+      await execute(db, "DELETE FROM costco_product_subcategories WHERE item_number='FOOD-1'");
       const source = await first(
         db,
         "SELECT id FROM catalogue_sources WHERE retailer_id='costco' AND name=?",
