@@ -25,6 +25,7 @@ export const itemInput = z
     catalogKey: z.string().trim().max(60).nullable().default(null),
     offerId: z.string().uuid().nullable().default(null),
     offerRevision: z.number().int().positive().nullable().default(null),
+    demoEstimate: z.literal(true).optional(),
   })
   .superRefine((i, ctx) => {
     const given = [i.unit, i.packUnits, i.shareUnits].filter((v) => v !== null);
@@ -892,6 +893,7 @@ export const itemFromUnits = (b: {
   catalogKey?: string | null;
   offerId?: string | null;
   offerRevision?: number | null;
+  demoEstimate?: boolean;
 }): ItemInput => ({
   name: b.name,
   category: b.category,
@@ -901,6 +903,7 @@ export const itemFromUnits = (b: {
   catalogKey: b.catalogKey ?? null,
   offerId: b.offerId ?? null,
   offerRevision: b.offerRevision ?? null,
+  ...(b.demoEstimate ? { demoEstimate: true as const } : {}),
   packLabel:
     `${plural(b.packUnits, b.unit)}${b.unitDetail ? ` (${b.unitDetail})` : ""}`.slice(
       0,

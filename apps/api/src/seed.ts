@@ -1,9 +1,14 @@
 import { fileURLToPath } from "node:url";
 import type { Pool } from "mysql2/promise";
 import { insertDraft, insertItems } from "./order-model.js";
-import { CATALOG, itemFromUnits, type ItemInput } from "@poold/contracts";
+import { itemFromUnits, type ItemInput } from "@poold/contracts";
 import { database, execute, first, rows, transaction } from "./db.js";
-import { packPrice } from "./catalogue.js";
+import {
+  catalogueReader,
+  developmentCatalogueUrl,
+  type ReadCatalogue,
+} from "./catalogue.js";
+import { AppError } from "./errors.js";
 import { notifyMembers } from "./notifications.js";
 import { passwordHash, token } from "./security.js";
 
@@ -63,73 +68,64 @@ function sameSampleItems(current: any[], desired: ItemInput[]) {
 }
 
 export async function catalogueSampleItem(
-  db: Pool,
+  read: ReadCatalogue,
   locationId: string,
-  fallback: ItemInput,
-): Promise<ItemInput> {
-  const catalogItem = CATALOG.find((item) => item.key === fallback.catalogKey);
-  if (!catalogItem || !fallback.shareUnits) return fallback;
-  const terms =
-    catalogItem.name.match(/[\p{L}\p{N}]+/gu)?.filter((word) => word.length >= 3) ??
-    [];
-  if (!terms.length) return fallback;
-  const product = await first(
-    db,
-    `SELECT p.name,p.category,p.unit,p.pack_units,p.unit_detail,
-    o.id AS offer_id,o.revision,o.price_cents,o.price_basis
-    FROM store_offers o
-    JOIN catalogue_products p ON p.id=o.product_id
-    JOIN catalogue_sources s ON s.id=p.source_id
-    JOIN store_locations l ON l.id=o.location_id
-    WHERE l.id=? AND l.retailer_id='costco' AND l.active=TRUE
-    AND s.retailer_id='costco' AND o.active=TRUE AND o.orderable=TRUE
-    AND (o.availability IS NULL OR o.availability<>'unavailable')
-    AND o.price_cents IS NOT NULL AND o.tax_included=TRUE
-    AND COALESCE(o.deposit_cents,0)=0
-    AND (s.access_method='synthetic-demo' OR
-      (o.observed_at IS NOT NULL AND o.observed_at >= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR))
-    AND p.active=TRUE AND p.category IS NOT NULL
-    AND p.unit IS NOT NULL AND p.pack_units BETWEEN 1 AND 10000
-    AND (o.price_basis IN ('pack','each') OR
-      (o.price_basis IN ('100g','kg') AND p.unit='g' AND p.pack_units % 1000=0) OR
-      (o.price_basis IN ('100ml','litre') AND p.unit='mL' AND p.pack_units % 1000=0))
-    AND (LOWER(p.name)=LOWER(?) OR
-      MATCH(p.name,p.brand,p.source_category,p.source_product_id)
-        AGAINST (? IN BOOLEAN MODE))
-    ORDER BY (LOWER(p.name)=LOWER(?)) DESC,o.observed_at DESC,o.id
-    LIMIT 1`,
-    [
+  query: string,
+  preferredShare: number,
+): Promise<ItemInput | undefined> {
+  let cursor: string | undefined;
+  do {
+    const page = await read({
+      retailerId: "costco",
       locationId,
-      catalogItem.name,
-      terms.map((word) => `+${word}*`).join(" "),
-      catalogItem.name,
-    ],
-  );
-  if (!product) return fallback;
-  const packUnits = Number(product.pack_units);
-  const shareUnits =
-    packUnits % fallback.shareUnits === 0 ? fallback.shareUnits : packUnits;
-  return itemFromUnits({
-    name: product.name,
-    category: product.category,
-    unit: product.unit,
-    packUnits,
-    shareUnits,
-    unitDetail: product.unit_detail ?? "",
-    priceCents: packPrice(
-      Number(product.price_cents),
-      product.price_basis,
-      packUnits,
-      product.unit,
-    ),
-    packCount: fallback.packCount,
-    storage: "",
-    offerId: product.offer_id,
-    offerRevision: Number(product.revision),
-  });
+      query,
+      cursor,
+      limit: 50,
+    });
+    const available = page.items.filter(
+      (p) =>
+        p.availability !== "unavailable" &&
+        p.unit &&
+        p.packUnits &&
+        p.packUnits <= 10000 &&
+        p.priceCents > 0 &&
+        p.priceCents <= 1000000 &&
+        (p.priceSource !== "retailer" ||
+          (p.observedAt &&
+            Date.parse(p.observedAt) >= Date.now() - 24 * 3600000)),
+    );
+    const product =
+      available.find((p) => p.name === query) ??
+      available.find((p) => p.packUnits! > 1 && p.priceSource !== "demo") ??
+      available.find((p) => p.packUnits! > 1) ??
+      available[0];
+    if (product) {
+      const units = product.packUnits!;
+      let shareUnits = units % preferredShare === 0 ? preferredShare : 1;
+      if (units / shareUnits > 1000) shareUnits = units;
+      return itemFromUnits({
+        name: product.name,
+        category: product.category,
+        unit: product.unit!,
+        packUnits: units,
+        shareUnits,
+        unitDetail: product.unitDetail ?? "",
+        priceCents: product.priceCents,
+        packCount: 1,
+        storage: "",
+        offerId: product.offerId,
+        offerRevision: product.revision,
+        demoEstimate: product.priceSource === "demo" && !product.offerId,
+      });
+    }
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
 }
 
-export async function seed(db: Pool) {
+export async function seed(
+  db: Pool,
+  read: ReadCatalogue = catalogueReader(db),
+) {
   if (
     process.env.NODE_ENV === "production" &&
     (process.env.HOSTED_DEMO_ENABLED !== "true" ||
@@ -168,77 +164,59 @@ export async function seed(db: Pool) {
       "UPDATE users SET demo=FALSE WHERE id IN ('demo-alex','demo-priya')",
     );
   });
-  // Sample groups use sealed multipacks, so every share is clearly described
-  // ("1 share = 4 boxes") and nothing has to be opened to split it.
-  const pick = (key: string, shareUnits: number) => {
-    const c = CATALOG.find((x) => x.key === key)!;
-    return itemFromUnits({
-      ...c,
-      shareUnits,
-      packCount: 1,
-      catalogKey: c.key,
-    });
-  };
-  const samples: [
-    string,
-    string,
-    string,
-    "community" | "quick",
-    ItemInput[],
-  ][] = [
+  // Search terms and share sizes describe the sample baskets. Names, prices,
+  // and pack sizes come from the same branch catalogue as the item picker.
+  const samples: [string, string, "community" | "quick", [string, number][]][] =
     [
-      "Campus pantry run",
-      "Costco",
-      "jordan",
-      "community",
       [
-        pick("kd-24", 4),
-        pick("aylmer-tomatoes-8", 2),
-        pick("rice-krispies-54", 9),
+        "Campus pantry run",
+        "jordan",
+        "community",
+        [
+          ["Kraft Dinner Original", 4],
+          ["diced tomatoes", 2],
+          ["Rice Krispies", 9],
+        ],
       ],
-    ],
-    [
-      "Roommate restock",
-      "Costco",
-      "jordan",
-      "community",
       [
-        pick("ziploc-sandwich-4", 1),
-        pick("dove-16", 4),
-        pick("sensodyne-4", 1),
+        "Roommate restock",
+        "jordan",
+        "community",
+        [
+          ["sandwich bags", 1],
+          ["soap", 4],
+          ["toothpaste", 1],
+        ],
       ],
-    ],
-    [
-      "Saturday essentials",
-      "Costco",
-      "priya",
-      "community",
-      [pick("sapporo-24", 6), pick("goldfish-24", 6), pick("coke-32", 8)],
-    ],
-    [
-      "Split a box of Clif bars",
-      "Costco",
-      "jordan",
-      "quick",
-      [pick("clif-10", 5)],
-    ],
-  ];
+      [
+        "Saturday essentials",
+        "priya",
+        "community",
+        [
+          ["noodles", 6],
+          ["Goldfish", 6],
+          ["Coca-Cola", 8],
+        ],
+      ],
+      ["Split a box of snack bars", "jordan", "quick", [["granola bars", 5]]],
+    ];
   const branch = await first(
     db,
     `SELECT l.id,l.name AS location_name,r.name AS retailer_name
     FROM store_locations l JOIN retailers r ON r.id=l.retailer_id
-    WHERE l.retailer_id='costco' AND l.active=TRUE AND r.active=TRUE
-    ORDER BY (LOWER(l.name) LIKE '%langford%') DESC,l.id
-    LIMIT 1`,
+    WHERE l.retailer_id='costco' AND l.source_id='256' AND l.active=TRUE AND r.active=TRUE`,
   );
   const branchStore = branch
     ? `${branch.retailer_name} · ${branch.location_name}`
     : null;
-  for (const [name, store, who, kind, items] of samples) {
+  for (const [name, who, kind, searches] of samples) {
+    if (!branch) break;
+    const previousName = kind === "quick" ? "Split a box of Clif bars" : name;
     const existing = await first(
       db,
-      "SELECT id,status,deadline,retailer_id,location_id,store,revision FROM orders WHERE name=? AND organizer_id=?",
-      [name, `demo-${who}`],
+      `SELECT id,name,status,deadline,retailer_id,location_id,store,revision FROM orders
+       WHERE name IN (?,?) AND organizer_id=? ORDER BY (name=?) DESC,(status='open') DESC,created_at DESC LIMIT 1`,
+      [name, previousName, `demo-${who}`, name],
     );
     // Financial history survives demo refreshes and process restarts.
     if (
@@ -260,13 +238,25 @@ export async function seed(db: Pool) {
       (["completed", "cancelled", "locked"].includes(existing.status) ||
         (existing.status === "open" &&
           new Date(existing.deadline).getTime() < Date.now() + 6 * 3600000));
-    const sampleItems = branch
-      ? await Promise.all(
-          items.map((item) => catalogueSampleItem(db, branch.id, item)),
-        )
-      : items;
+    let sampleItems: ItemInput[];
+    try {
+      const matches = await Promise.all(
+        searches.map(([query, share]) =>
+          catalogueSampleItem(read, branch.id, query, share),
+        ),
+      );
+      sampleItems = matches.filter((item): item is ItemInput => !!item);
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "CATALOGUE_OFFLINE")
+        throw error;
+      console.warn(
+        "Skipping sample group refresh while the hosted Costco catalogue is offline.",
+      );
+      break;
+    }
+    if (!sampleItems.length) continue;
     if (existing && !stale) {
-      if (branch && ["open", "draft"].includes(existing.status)) {
+      if (["open", "draft"].includes(existing.status)) {
         const currentItems = await rows(
           db,
           `SELECT name,category,pack_label,share_label,shares_per_pack,pack_count,
@@ -280,14 +270,16 @@ export async function seed(db: Pool) {
           existing.retailer_id !== "costco" ||
           existing.location_id !== branch.id ||
           existing.store !== branchStore;
-        if (itemsChanged || branchChanged) {
+        if (itemsChanged || branchChanged || existing.name !== name) {
           const nextRevision = Number(existing.revision) + 1;
           await transaction(db, async (c) => {
             if (itemsChanged) {
               // Requests, claims, and approvals refer to the old sample basket.
-              await execute(c, "DELETE FROM product_requests WHERE order_id=?", [
-                existing.id,
-              ]);
+              await execute(
+                c,
+                "DELETE FROM product_requests WHERE order_id=?",
+                [existing.id],
+              );
               await execute(
                 c,
                 "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'request:%'",
@@ -301,7 +293,13 @@ export async function seed(db: Pool) {
               await execute(c, "DELETE FROM order_items WHERE order_id=?", [
                 existing.id,
               ]);
-              await insertItems(c, existing.id, sampleItems, "costco", branch.id);
+              await insertItems(
+                c,
+                existing.id,
+                sampleItems,
+                "costco",
+                branch.id,
+              );
               await execute(
                 c,
                 "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
@@ -315,8 +313,8 @@ export async function seed(db: Pool) {
             }
             await execute(
               c,
-              "UPDATE orders SET store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
-              [branchStore, branch.id, nextRevision, existing.id],
+              "UPDATE orders SET name=?,store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
+              [name, branchStore, branch.id, nextRevision, existing.id],
             );
             if (itemsChanged)
               await notifyMembers(
@@ -342,9 +340,9 @@ export async function seed(db: Pool) {
         c,
         {
           name,
-          store: branchStore ?? store,
-          retailerId: branch ? "costco" : null,
-          locationId: branch?.id ?? null,
+          store: branchStore!,
+          retailerId: "costco",
+          locationId: branch.id,
           kind,
           visibility: "public",
           maxMembers: 6,
@@ -387,7 +385,7 @@ export async function seed(db: Pool) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = database();
   try {
-    await seed(db);
+    await seed(db, catalogueReader(db, developmentCatalogueUrl()));
   } finally {
     await db.end();
   }

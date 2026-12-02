@@ -14,7 +14,7 @@ import { fulfillment } from "./fulfillment.js";
 import { payments } from "./payments.js";
 import { claims } from "./claims.js";
 import { orders } from "./orders.js";
-import { catalogue } from "./catalogue.js";
+import { catalogue, catalogueReader, type ReadCatalogue } from "./catalogue.js";
 import { paymentRoutes } from "./payments/routes.js";
 import { stripeWebhook } from "./payments/webhook.js";
 import { errorHandler, RATE_LIMIT_ERROR } from "./errors.js";
@@ -41,6 +41,7 @@ export function createApp(
     otpSecret?: string;
     origin?: string;
     sendMail?: MailSender;
+    readCatalogue?: ReadCatalogue;
   } = {},
 ) {
   const production =
@@ -54,6 +55,7 @@ export function createApp(
     process.env.RENDER_EXTERNAL_URL ??
     "http://localhost:8081";
   const sendMail = options.sendMail ?? mailer(production);
+  const readCatalogue = options.readCatalogue ?? catalogueReader(db);
   const app = express();
   app.disable("x-powered-by");
   app.use(stripeWebhook(db, production));
@@ -127,13 +129,18 @@ export function createApp(
   );
   app.use(
     "/api",
-    communication(db, sendMail, process.env.PUBLIC_APP_URL ?? origin),
+    communication(
+      db,
+      sendMail,
+      process.env.PUBLIC_APP_URL ?? origin,
+      readCatalogue,
+    ),
   );
   app.use("/api", fulfillment(db));
   app.use("/api", payments(db));
   app.use("/api", claims(db));
   app.use("/api", orders(db));
-  app.use("/api", catalogue(db));
+  app.use("/api", catalogue(db, readCatalogue));
   app.use("/api", paymentRoutes(db, production));
   if (demo && !production)
     app.get("/api/dev/outbox", async (_req, res) => {

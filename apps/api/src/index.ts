@@ -1,10 +1,12 @@
 import { assertPaymentSchema } from "./payments/schema.js";
 import { database } from "./db.js";
+import { catalogueReader, developmentCatalogueUrl } from "./catalogue.js";
 import { runJobs } from "./jobs.js";
 import { dispatchPush, firebaseSender } from "./push.js";
 import { createApp } from "./app.js";
 import { seed } from "./seed.js";
 const db = database();
+const readCatalogue = catalogueReader(db, developmentCatalogueUrl());
 await db.query("SELECT 1");
 await assertPaymentSchema(db);
 // Refresh sample groups only when demo mode is explicitly enabled. Hosted demos
@@ -14,8 +16,8 @@ if (
   (process.env.NODE_ENV !== "production" ||
     process.env.HOSTED_DEMO_ENABLED === "true")
 )
-  await seed(db);
-const app = createApp(db);
+  await seed(db, readCatalogue);
+const app = createApp(db, { readCatalogue });
 const server = app.listen(Number(process.env.PORT ?? 4000), "0.0.0.0", () =>
   console.log(`POOLD API ready on port ${process.env.PORT ?? 4000}`),
 );

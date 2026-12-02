@@ -1,7 +1,11 @@
 import { Router } from "express";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
-import { itemFromUnits, type ItemInput } from "@poold/contracts";
+import {
+  itemFromUnits,
+  type CataloguePage,
+  type ItemInput,
+} from "@poold/contracts";
 import type { DB } from "./db.js";
 import { first, rows, iso } from "./db.js";
 import { fail } from "./errors.js";
@@ -13,11 +17,192 @@ const pageQuery = z.object({
   locationId: z.string().uuid(),
   category: z.string().max(40).optional(),
   query: z.string().trim().max(100).optional(),
+  productId: z.string().uuid().optional(),
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(30),
 });
 
-export function catalogue(db: Pool) {
+export type ReadCatalogue = (query: z.input<typeof pageQuery>) => Promise<CataloguePage>;
+
+// The development server reads only public product endpoints. The hosted server
+// and isolated test apps use the database passed to them.
+export const developmentCatalogueUrl = () =>
+  process.env.NODE_ENV === "development"
+    ? "https://poold.onrender.com/api"
+    : undefined;
+
+async function hostedGet<T>(url: URL): Promise<T | null> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+    if (response.status === 404) return null;
+    if (response.ok) return (await response.json()) as T;
+  } catch {
+    // Report the same actionable error for a timeout or an unavailable host.
+  }
+  fail(
+    503,
+    "CATALOGUE_OFFLINE",
+    "The hosted Costco catalogue is unavailable. Please try again.",
+  );
+}
+
+async function hostedPage(
+  base: string,
+  q: z.output<typeof pageQuery>,
+): Promise<CataloguePage> {
+  const url = new URL(base + "/catalogue/products");
+  for (const [key, value] of Object.entries(q))
+    if (value !== undefined) url.searchParams.set(key, String(value));
+  if (q.productId) {
+    // Older hosted versions do not filter by productId. Narrow their search
+    // using the canonical product name, then match the ID within this branch.
+    const detail = await hostedGet<{ name: string }>(
+      new URL(base + "/catalogue/products/" + q.productId),
+    );
+    if (!detail) return { items: [], nextCursor: null };
+    url.searchParams.set("query", detail.name.slice(0, 100));
+    url.searchParams.set("limit", "50");
+  }
+  for (;;) {
+    const page = await hostedGet<CataloguePage>(url);
+    if (!page)
+      fail(
+        404,
+        "LOCATION_NOT_FOUND",
+        "Choose an available branch for this store.",
+      );
+    const items = page.items
+      .filter((p) => !q.productId || p.id === q.productId)
+      // Foreign offer IDs cannot be linked to a local order's MySQL rows.
+      .map((p) => ({ ...p, offerId: null, revision: null }));
+    if (!q.productId || items.length || !page.nextCursor)
+      return { items, nextCursor: q.productId ? null : page.nextCursor };
+    url.searchParams.set("cursor", page.nextCursor);
+  }
+}
+
+export function catalogueReader(db: Pool, hostedUrl?: string): ReadCatalogue {
+  return async (query) => {
+    const q = pageQuery.parse(query);
+    if (hostedUrl && q.retailerId === "costco") return hostedPage(hostedUrl, q);
+    const location = await first(
+      db,
+      "SELECT id FROM store_locations WHERE id=? AND retailer_id=? AND active=TRUE",
+      [q.locationId, q.retailerId],
+    );
+    if (!location)
+      fail(
+        404,
+        "LOCATION_NOT_FOUND",
+        "Choose an available branch for this store.",
+      );
+    const clauses = [
+      "l.id=?",
+      "s.retailer_id=?",
+      "o.active=TRUE",
+      `(o.orderable=TRUE OR (
+        s.retailer_id='costco' AND s.access_method=? AND l.channel='warehouse'
+        AND o.seller_key='first-party' AND o.price_basis='pack'
+        AND p.category IS NOT NULL
+      ))`,
+      // Out-of-stock offers stay in the results so organizers see them
+      // tagged; resolveItems still refuses to link one.
+      "o.price_cents IS NOT NULL",
+      "p.active=TRUE",
+      "p.unit IS NOT NULL",
+      "p.pack_units IS NOT NULL",
+    ];
+    const params: unknown[] = [
+      q.locationId,
+      q.retailerId,
+      COSTCO_ONLINE_REFERENCE,
+    ];
+    if (q.productId) {
+      clauses.push("p.id=?");
+      params.push(q.productId);
+    }
+    if (q.category) {
+      clauses.push("p.category=?");
+      params.push(q.category);
+    }
+    if (q.cursor) {
+      clauses.push("o.id>?");
+      params.push(q.cursor);
+    }
+    if (q.query && !q.productId) {
+      const terms =
+        q.query.match(/[\p{L}\p{N}]+/gu)?.filter((word) => word.length >= 3) ??
+        [];
+      if (terms.length) {
+        clauses.push(
+          "(MATCH(p.name,p.brand,p.source_category,p.source_product_id) AGAINST (? IN BOOLEAN MODE) OR p.gtin=? OR p.source_product_id=?)",
+        );
+        params.push(
+          terms.map((word) => `+${word}*`).join(" "),
+          q.query,
+          q.query,
+        );
+      } else {
+        clauses.push(
+          "(LOCATE(LOWER(?),LOWER(p.name))>0 OR LOCATE(LOWER(?),LOWER(p.brand))>0 OR LOCATE(LOWER(?),LOWER(p.source_category))>0 OR p.gtin=? OR p.source_product_id=?)",
+        );
+        params.push(q.query, q.query, q.query, q.query, q.query);
+      }
+    }
+    const data = await rows(
+      db,
+      `SELECT o.id AS offer_id,o.revision,o.price_cents,o.price_basis,o.observed_at,
+      CASE WHEN s.access_method=? AND (o.stock_observed_at IS NULL OR
+        o.stock_observed_at < UTC_TIMESTAMP(3) - INTERVAL 26 HOUR)
+        THEN 'unknown' ELSE o.availability END AS availability,
+      p.id,p.name,p.brand,p.category,p.pack_label,p.unit,p.pack_units,p.unit_detail,s.retailer_id,s.access_method,l.id AS location_id
+      FROM store_offers o JOIN catalogue_products p ON p.id=o.product_id JOIN catalogue_sources s ON s.id=p.source_id
+      JOIN store_locations l ON l.id=o.location_id WHERE ${clauses.join(" AND ")} ORDER BY o.id LIMIT ?`,
+      [COSTCO_ONLINE_REFERENCE, ...params, q.limit + 1],
+    );
+    const page = data.slice(0, q.limit);
+    return {
+      items: page.map((x) => ({
+        id: x.id,
+        // Online prices can prefill a manual estimate. A local offer can be
+        // linked only when the branch price and terms have been verified.
+        offerId:
+          x.access_method === COSTCO_ONLINE_REFERENCE ? null : x.offer_id,
+        revision:
+          x.access_method === COSTCO_ONLINE_REFERENCE
+            ? null
+            : Number(x.revision),
+        retailerId: x.retailer_id,
+        locationId: x.location_id,
+        name: x.name,
+        brand: x.brand,
+        category: x.category,
+        packLabel: x.pack_label,
+        unit: x.unit,
+        packUnits: x.pack_units,
+        unitDetail: x.unit_detail,
+        priceCents: packPrice(
+          x.price_cents,
+          x.price_basis,
+          x.pack_units,
+          x.unit,
+        ),
+        priceBasis: x.price_basis,
+        availability: x.availability,
+        observedAt: x.observed_at ? iso(x.observed_at) : null,
+        priceSource:
+          x.access_method === COSTCO_ONLINE_REFERENCE
+            ? "online-reference"
+            : x.access_method === "synthetic-demo"
+              ? "demo"
+              : "retailer",
+      })),
+      nextCursor: data.length > q.limit ? page.at(-1)!.offer_id : null,
+    };
+  };
+}
+
+export function catalogue(db: Pool, read: ReadCatalogue = catalogueReader(db)) {
   const r = Router();
   r.get("/retailers", async (_req, res) => {
     const data = await rows(
@@ -56,117 +241,7 @@ export function catalogue(db: Pool) {
     );
   });
   r.get("/catalogue/products", async (req, res) => {
-    const q = pageQuery.parse(req.query);
-    const location = await first(
-      db,
-      "SELECT id FROM store_locations WHERE id=? AND retailer_id=? AND active=TRUE",
-      [q.locationId, q.retailerId],
-    );
-    if (!location)
-      fail(
-        404,
-        "LOCATION_NOT_FOUND",
-        "Choose an available branch for this store.",
-      );
-    const clauses = [
-      "l.id=?",
-      "s.retailer_id=?",
-      "o.active=TRUE",
-      `(o.orderable=TRUE OR (
-        s.retailer_id='costco' AND s.access_method=? AND l.channel='warehouse'
-        AND o.seller_key='first-party' AND o.price_basis='pack'
-        AND p.category IS NOT NULL
-      ))`,
-      // Out-of-stock offers stay in the results so organizers see them
-      // tagged; resolveItems still refuses to link one.
-      "o.price_cents IS NOT NULL",
-      "p.active=TRUE",
-      "p.unit IS NOT NULL",
-      "p.pack_units IS NOT NULL",
-    ];
-    const params: unknown[] = [
-      q.locationId,
-      q.retailerId,
-      COSTCO_ONLINE_REFERENCE,
-    ];
-    if (q.category) {
-      clauses.push("p.category=?");
-      params.push(q.category);
-    }
-    if (q.cursor) {
-      clauses.push("o.id>?");
-      params.push(q.cursor);
-    }
-    if (q.query) {
-      const terms =
-        q.query.match(/[\p{L}\p{N}]+/gu)?.filter((word) => word.length >= 3) ??
-        [];
-      if (terms.length) {
-        clauses.push(
-          "(MATCH(p.name,p.brand,p.source_category,p.source_product_id) AGAINST (? IN BOOLEAN MODE) OR p.gtin=? OR p.source_product_id=?)",
-        );
-        params.push(
-          terms.map((word) => `+${word}*`).join(" "),
-          q.query,
-          q.query,
-        );
-      } else {
-        clauses.push(
-          "(LOCATE(LOWER(?),LOWER(p.name))>0 OR LOCATE(LOWER(?),LOWER(p.brand))>0 OR LOCATE(LOWER(?),LOWER(p.source_category))>0 OR p.gtin=? OR p.source_product_id=?)",
-        );
-        params.push(q.query, q.query, q.query, q.query, q.query);
-      }
-    }
-    const data = await rows(
-      db,
-      `SELECT o.id AS offer_id,o.revision,o.price_cents,o.price_basis,o.observed_at,
-      CASE WHEN s.access_method=? AND (o.stock_observed_at IS NULL OR
-        o.stock_observed_at < UTC_TIMESTAMP(3) - INTERVAL 26 HOUR)
-        THEN 'unknown' ELSE o.availability END AS availability,
-      p.id,p.name,p.brand,p.category,p.pack_label,p.unit,p.pack_units,p.unit_detail,s.retailer_id,s.access_method,l.id AS location_id
-      FROM store_offers o JOIN catalogue_products p ON p.id=o.product_id JOIN catalogue_sources s ON s.id=p.source_id
-      JOIN store_locations l ON l.id=o.location_id WHERE ${clauses.join(" AND ")} ORDER BY o.id LIMIT ?`,
-      [COSTCO_ONLINE_REFERENCE, ...params, q.limit + 1],
-    );
-    const page = data.slice(0, q.limit);
-    res.json({
-      items: page.map((x) => ({
-        id: x.id,
-        // Online prices can prefill a manual estimate. A local offer can be
-        // linked only when the branch price and terms have been verified.
-        offerId:
-          x.access_method === COSTCO_ONLINE_REFERENCE ? null : x.offer_id,
-        revision:
-          x.access_method === COSTCO_ONLINE_REFERENCE
-            ? null
-            : Number(x.revision),
-        retailerId: x.retailer_id,
-        locationId: x.location_id,
-        name: x.name,
-        brand: x.brand,
-        category: x.category,
-        packLabel: x.pack_label,
-        unit: x.unit,
-        packUnits: x.pack_units,
-        unitDetail: x.unit_detail,
-        priceCents: packPrice(
-          x.price_cents,
-          x.price_basis,
-          x.pack_units,
-          x.unit,
-        ),
-        priceBasis: x.price_basis,
-        availability: x.availability,
-        observedAt: x.observed_at ? iso(x.observed_at) : null,
-        priceSource:
-          x.access_method === COSTCO_ONLINE_REFERENCE
-            ? "online-reference"
-            : x.access_method === "synthetic-demo"
-              ? "demo"
-              : "retailer",
-      })),
-      nextCursor: data.length > q.limit ? page.at(-1)!.offer_id : null,
-    });
+    res.json(await read(pageQuery.parse(req.query)));
   });
   r.get("/catalogue/products/:id", async (req, res) => {
     const p = await first(
@@ -258,7 +333,7 @@ export async function resolveItems(
   })[] = [];
   for (const item of items) {
     if (!item.offerId) {
-      resolved.push(item);
+      resolved.push(item.demoEstimate ? { ...item, priceSource: "demo" } : item);
       continue;
     }
     if (!locationId || !retailerId || !item.offerRevision)

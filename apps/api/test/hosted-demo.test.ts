@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { database } from "../src/db.js";
+import { randomUUID } from "node:crypto";
+import { database, execute } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createApp } from "../src/app.js";
@@ -13,6 +14,7 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
     keys.map((key) => [key, process.env[key]]),
   );
   const servers: ReturnType<ReturnType<typeof createApp>["listen"]>[] = [];
+  const source = randomUUID();
   try {
     await migrate(db);
     process.env.NODE_ENV = "production";
@@ -20,6 +22,30 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
     delete process.env.HOSTED_DEMO_ENABLED;
     await assert.rejects(seed(db), /Hosted seeding requires/);
     process.env.HOSTED_DEMO_ENABLED = "true";
+    await execute(
+      db,
+      `INSERT INTO catalogue_sources
+      (id,retailer_id,name,channel,access_method,coverage_note,rights_note)
+      VALUES(?,'costco',?,'warehouse','costco-online-reference','fixture','fixture')`,
+      [source, source],
+    );
+    for (const name of ["Diced tomatoes", "Soap", "Noodles", "Granola bars"]) {
+      const id = randomUUID();
+      await execute(
+        db,
+        `INSERT INTO catalogue_products
+        (id,source_id,source_product_id,name,source_category,category,pack_label,unit,pack_units)
+        VALUES(?,?,?,?, 'Grocery','Pantry','12 units','unit',12)`,
+        [id, source, id, name],
+      );
+      await execute(
+        db,
+        `INSERT INTO store_offers
+        (id,source_id,product_id,location_id,source_offer_id,price_basis,price_cents)
+        VALUES(?,?,?,'00000000-0000-4000-8000-000000000256',?,'pack',1200)`,
+        [randomUUID(), source, id, id],
+      );
+    }
     await seed(db);
     const [sampleGroup] = await db.query(
       "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
@@ -87,7 +113,7 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       "Campus pantry run",
       "Roommate restock",
       "Saturday essentials",
-      "Split a box of Clif bars",
+      "Split a box of snack bars",
     ])
       assert.ok(names.includes(name), name);
     assert.equal((await fetch(base + "/dev/outbox")).status, 404);
@@ -118,6 +144,9 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }
+    await execute(db, "DELETE FROM store_offers WHERE source_id=?", [source]);
+    await execute(db, "DELETE FROM catalogue_products WHERE source_id=?", [source]);
+    await execute(db, "DELETE FROM catalogue_sources WHERE id=?", [source]);
     await db.end();
   }
 });

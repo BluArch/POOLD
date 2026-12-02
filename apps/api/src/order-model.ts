@@ -50,6 +50,14 @@ export async function getOrder(
       "INVITE_REQUIRED",
       "This order requires a valid invite or membership.",
     );
+  // Early Costco groups stored only the store name. Resolve the catalogue for
+  // their detail screen and subsequent item/suggestion validation together.
+  if (!o.retailer_id && !o.location_id && o.store.trim().toLowerCase() === "costco") {
+    const branch = await first(db,
+      "SELECT id FROM store_locations WHERE retailer_id='costco' AND source_id='256' AND active=TRUE",
+    );
+    if (branch) return { ...o, retailer_id: "costco", location_id: branch.id };
+  }
   return o;
 }
 export function owner(o: any, uid: string) {

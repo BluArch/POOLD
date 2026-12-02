@@ -1,26 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { CATALOG, itemFromUnits } from "@poold/contracts";
 import { database, execute, first, rows } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
-import { packPrice } from "../src/catalogue.js";
+import { catalogueReader, packPrice } from "../src/catalogue.js";
 import { catalogueSampleItem, seed } from "../src/seed.js";
 
-test("demo sample items prefer eligible products in the configured database and fall back when absent", async () => {
+test("demo sample items prefer eligible products in the configured database and omit missing catalogue entries", async () => {
   assert.ok(process.env.TEST_DATABASE_URL?.endsWith("/poold_test"));
   const db = database(process.env.TEST_DATABASE_URL);
   const source = randomUUID();
   const product = randomUUID();
   const offer = randomUUID();
   const branch = "00000000-0000-4000-8000-000000000256";
-  const catalogItem = CATALOG.find((item) => item.key === "kd-24")!;
-  const fallback = itemFromUnits({
-    ...catalogItem,
-    shareUnits: 4,
-    packCount: 1,
-    catalogKey: catalogItem.key,
-  });
+  const read = catalogueReader(db);
   try {
     await migrate(db);
     await execute(
@@ -42,7 +35,8 @@ test("demo sample items prefer eligible products in the configured database and 
       [offer, source, product, branch, source],
     );
 
-    const fromDatabase = await catalogueSampleItem(db, branch, fallback);
+    const fromDatabase = await catalogueSampleItem(read, branch, "Kraft Dinner Original", 4);
+    assert.ok(fromDatabase);
     assert.equal(fromDatabase.name, "Kraft Dinner Original");
     assert.equal(fromDatabase.offerId, offer);
     assert.ok(fromDatabase.offerId);
@@ -65,12 +59,7 @@ test("demo sample items prefer eligible products in the configured database and 
     );
     assert.equal(fromDatabase.offerRevision, Number(selectedOffer.revision));
 
-    const fromFallback = await catalogueSampleItem(
-      db,
-      "00000000-0000-4000-8000-000000000999",
-      fallback,
-    );
-    assert.deepEqual(fromFallback, fallback);
+    assert.equal(await catalogueSampleItem(read, branch, randomUUID(), 4), undefined);
   } finally {
     await execute(db, "DELETE FROM store_offers WHERE id=?", [offer]);
     await execute(db, "DELETE FROM catalogue_products WHERE id=?", [product]);
@@ -97,6 +86,24 @@ test("demo seeding refreshes existing sample items and resets their claims and r
     process.env.NODE_ENV = "test";
     await migrate(db);
     migrated = true;
+    await execute(
+      db,
+      `INSERT INTO catalogue_sources(id,retailer_id,name,channel,access_method,coverage_note,rights_note)
+      VALUES(?, 'costco', ?, 'warehouse', 'test fixture', 'seed refresh test', 'test only')`,
+      [source, source],
+    );
+    await execute(
+      db,
+      `INSERT INTO catalogue_products(id,source_id,source_product_id,name,source_category,category,pack_label,unit,pack_units,unit_detail)
+      VALUES(?,?, 'seed-refresh-kd', 'Kraft Dinner Original', 'Grocery', 'Pantry', '24 boxes', 'box', 24, '200 g each')`,
+      [product, source],
+    );
+    await execute(
+      db,
+      `INSERT INTO store_offers(id,source_id,product_id,location_id,source_offer_id,price_basis,price_cents,tax_included,orderable,availability,observed_at)
+      VALUES(?,?,?,?,?,'pack',3000,TRUE,TRUE,'available',UTC_TIMESTAMP(3))`,
+      [offer, source, product, branch, source],
+    );
     await seed(db);
     const group = await first(
       db,
@@ -123,24 +130,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       WHERE id=?`,
       [groupId],
     );
-    await execute(
-      db,
-      `INSERT INTO catalogue_sources(id,retailer_id,name,channel,access_method,coverage_note,rights_note)
-      VALUES(?, 'costco', ?, 'warehouse', 'test fixture', 'seed refresh test', 'test only')`,
-      [source, source],
-    );
-    await execute(
-      db,
-      `INSERT INTO catalogue_products(id,source_id,source_product_id,name,source_category,category,pack_label,unit,pack_units,unit_detail)
-      VALUES(?,?, 'seed-refresh-kd', 'Kraft Dinner Original', 'Grocery', 'Pantry', '24 boxes', 'box', 24, '200 g each')`,
-      [product, source],
-    );
-    await execute(
-      db,
-      `INSERT INTO store_offers(id,source_id,product_id,location_id,source_offer_id,price_basis,price_cents,tax_included,orderable,availability,observed_at)
-      VALUES(?,?,?,?,?,'pack',3000,TRUE,TRUE,'available',UTC_TIMESTAMP(3))`,
-      [offer, source, product, branch, source],
-    );
+    const beforeRefresh = await rows(db, "SELECT id FROM order_items WHERE order_id=?", [groupId]);
     const oldItem = await first(
       db,
       "SELECT id,name FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
@@ -187,7 +177,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       `SELECT name,offer_id FROM order_items WHERE order_id=?`,
       [groupId],
     );
-    assert.equal(refreshed.length, 3);
+    assert.equal(refreshed.length, beforeRefresh.length);
     assert.ok(refreshed.some((item) => item.offer_id === offer));
     assert.ok(refreshed.every((item) => item.name !== "Legacy sample item"));
     assert.equal(

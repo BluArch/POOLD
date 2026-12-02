@@ -177,6 +177,7 @@ export const draftToInput = (d: ItemDraft): ItemInput =>
     catalogKey: d.catalogKey,
     offerId: d.offerId,
     offerRevision: d.offerRevision,
+    demoEstimate: d.priceSource === "demo" && !d.offerId,
   });
 
 export const draftFromOffer = (o: CatalogueResult): ItemDraft => ({
@@ -475,7 +476,12 @@ export function ItemEditor({
   }
 
   const onlineReference = d.priceSource === "online-reference";
-  const fromCatalog = !!d.catalogKey || !!d.offerId || onlineReference;
+  const fromCatalog =
+    !!d.catalogKey ||
+    !!d.offerId ||
+    onlineReference ||
+    d.priceSource === "demo" ||
+    d.priceSource === "retailer";
   const sizes =
     d.packUnits && d.packUnits > 0
       ? shareSizes(d.packUnits).filter((n) =>
@@ -580,7 +586,7 @@ export function ItemEditor({
               ? "class-project demo estimate"
               : onlineReference
                 ? "Costco.ca price estimate. Check the warehouse price and availability"
-                : d.offerId
+                : d.priceSource === "retailer"
                   ? "branch price estimate"
                   : "older catalogue estimate"}{" "}
             · savings not verified
@@ -706,7 +712,7 @@ export function ItemEditor({
             onChangeCents={(c) =>
               set({
                 priceCents: c ?? 0,
-                ...(d.offerId || onlineReference
+                ...(d.offerId || d.priceSource !== "legacy"
                   ? {
                       offerId: null,
                       offerRevision: null,
