@@ -562,11 +562,13 @@ export function Choice({
 }
 export function Check({
   label,
+  detail,
   value,
   onChange,
   disabled = false,
 }: {
   label: string;
+  detail?: string;
   value: boolean;
   onChange: (v: boolean) => void;
   disabled?: boolean;
@@ -575,6 +577,7 @@ export function Check({
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel={label}
+      accessibilityHint={detail}
       accessibilityState={{ checked: value, disabled }}
       disabled={disabled}
       onPress={() => onChange(!value)}
@@ -591,7 +594,10 @@ export function Check({
         size={24}
         color={disabled ? P.muted : P.ink}
       />
-      <Text style={[styles.text, { flex: 1 }]}>{label}</Text>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.text}>{label}</Text>
+        {!!detail && <Text style={styles.muted}>{detail}</Text>}
+      </View>
     </Pressable>
   );
 }

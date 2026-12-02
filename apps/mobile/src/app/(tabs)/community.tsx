@@ -109,78 +109,109 @@ type FilterSelection = {
 };
 const MAX_FILTER_ITEMS = 10;
 
-function CostcoSubcategoryFilter({
+type PickerOption = string | CatalogueResult;
+const optionKey = (value: PickerOption) =>
+  typeof value === "string" ? value : value.id;
+const optionLabel = (value: PickerOption) =>
+  typeof value === "string" ? value : value.name;
+
+type PickerControls<T> = {
+  selected: T[];
+  onToggle: (value: T) => void;
+  search: string | null;
+  onSearch: (value: string | null) => void;
+  match: MatchMode;
+  onMatch: (mode: MatchMode) => void;
+};
+
+function CostcoFilterPicker<T extends PickerOption>({
+  kind,
+  options,
   selected,
   onToggle,
   search,
   onSearch,
   match,
   onMatch,
-}: {
-  selected: string[];
-  onToggle: (label: string) => void;
-  search: string | null;
-  onSearch: (value: string | null) => void;
-  match: MatchMode;
-  onMatch: (mode: MatchMode) => void;
+  status,
+  showEmpty,
+  loadMore,
+}: PickerControls<T> & {
+  kind: "item" | "subcategory";
+  options: T[];
+  status: React.ReactNode;
+  showEmpty: boolean;
+  loadMore?: React.ReactNode;
 }) {
-  const labels = useResource<string[]>("/catalogue/costco/subcategories");
   const open = search !== null;
-  const term = search?.trim().toLowerCase() ?? "";
-  const visible = (labels.data ?? []).filter((label) =>
-    label.toLowerCase().includes(term),
-  );
+  const plural = kind === "item" ? "items" : "subcategories";
+  const selectedKeys = new Set(selected.map(optionKey));
   return (
     <View style={{ gap: 7 }}>
       <Field
-        label="Search Costco subcategories"
-        placeholder="e.g. Crackers"
+        label={`Search Costco ${plural}`}
+        placeholder={kind === "item" ? "e.g. Goldfish" : "e.g. Crackers"}
         value={search ?? ""}
         onChangeText={onSearch}
         autoCapitalize="none"
         autoCorrect={false}
       />
+      {kind === "item" && (
+        <Text style={styles.muted}>Choose up to {MAX_FILTER_ITEMS} items.</Text>
+      )}
       <Button secondary onPress={() => onSearch(open ? null : "")}>
-        {open ? "Hide subcategories" : "Browse subcategories"}
+        {`${open ? "Hide" : "Browse"} ${plural}`}
       </Button>
       {open && (
         <>
-          <ResourceState resource={labels} />
-          {visible.length > 0 ? (
+          {status}
+          {options.length > 0 ? (
             <ScrollView
               nestedScrollEnabled
               keyboardShouldPersistTaps="handled"
               style={{ maxHeight: 240 }}
             >
-              {visible.map((label) => (
-                <Check
-                  key={label}
-                  label={label}
-                  value={selected.includes(label)}
-                  onChange={() => onToggle(label)}
-                />
-              ))}
+              {options.map((option) => {
+                const key = optionKey(option);
+                const checked = selectedKeys.has(key);
+                return (
+                  <Check
+                    key={key}
+                    label={optionLabel(option)}
+                    detail={
+                      typeof option === "string"
+                        ? undefined
+                        : `${option.packLabel} · ${option.category}`
+                    }
+                    value={checked}
+                    disabled={
+                      kind === "item" &&
+                      !checked &&
+                      selected.length >= MAX_FILTER_ITEMS
+                    }
+                    onChange={() => onToggle(option)}
+                  />
+                );
+              })}
             </ScrollView>
           ) : (
-            !labels.loading &&
-            !labels.error && (
-              <Text style={styles.muted}>
-                No matching Costco subcategories.
-              </Text>
+            showEmpty && (
+              <Text style={styles.muted}>No matching Costco {plural}.</Text>
             )
           )}
+          {loadMore}
         </>
       )}
       {selected.length > 0 && (
         <View style={{ gap: 7 }}>
-          <Text style={styles.label}>Selected subcategories</Text>
+          <Text style={styles.label}>Selected {plural}</Text>
           <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
-            {selected.map((label) => (
+            {selected.map((option) => (
               <Choice
-                key={label}
-                label={`${label} ×`}
+                key={optionKey(option)}
+                label={`${optionLabel(option)} ×`}
                 selected
-                onPress={() => onToggle(label)}
+                onPress={() => onToggle(option)}
               />
             ))}
           </View>
@@ -189,18 +220,34 @@ function CostcoSubcategoryFilter({
       {selected.length > 1 && (
         <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
           <Choice
-            label="Any selected subcategory"
+            label={`Any selected ${kind}`}
             selected={match === "any"}
             onPress={() => onMatch("any")}
           />
           <Choice
-            label="All selected subcategories"
+            label={`All selected ${plural}`}
             selected={match === "all"}
             onPress={() => onMatch("all")}
           />
         </View>
       )}
     </View>
+  );
+}
+
+function CostcoSubcategoryFilter(props: PickerControls<string>) {
+  const labels = useResource<string[]>("/catalogue/costco/subcategories");
+  const term = props.search?.trim().toLowerCase() ?? "";
+  return (
+    <CostcoFilterPicker
+      {...props}
+      kind="subcategory"
+      options={(labels.data ?? []).filter((label) =>
+        label.toLowerCase().includes(term),
+      )}
+      status={<ResourceState resource={labels} />}
+      showEmpty={!labels.loading && !labels.error}
+    />
   );
 }
 const ANY_PLACE = "Anywhere";
@@ -251,12 +298,11 @@ export default function Community() {
   const [locationId, setLocationId] = useState<string | null>(null),
     [locationLoading, setLocationLoading] = useState(false),
     [locationError, setLocationError] = useState(""),
-    [catalogueSearch, setCatalogueSearch] = useState(""),
+    [catalogueSearch, setCatalogueSearch] = useState<string | null>(null),
     [catalogueItems, setCatalogueItems] = useState<CatalogueResult[]>([]),
     [catalogueCursor, setCatalogueCursor] = useState<string | null>(null),
     [catalogueBusy, setCatalogueBusy] = useState(false),
-    [catalogueError, setCatalogueError] = useState(""),
-    [catalogueListExpanded, setCatalogueListExpanded] = useState(false);
+    [catalogueError, setCatalogueError] = useState("");
   const catalogueVersion = useRef(0);
   const activeSubcategories = appliedFilters?.subcategories ?? [];
   const activePlace = appliedFilters?.place ?? ANY_PLACE;
@@ -322,12 +368,7 @@ export default function Community() {
     setCatalogueItems([]);
     setCatalogueCursor(null);
     setCatalogueError("");
-    const hasSearch = catalogueSearch.trim().length > 0;
-    if (
-      !filtersOpen ||
-      !locationId ||
-      (!catalogueListExpanded && !hasSearch)
-    ) {
+    if (!filtersOpen || !locationId || catalogueSearch === null) {
       setCatalogueBusy(false);
       return;
     }
@@ -359,10 +400,16 @@ export default function Community() {
       clearTimeout(timer);
       if (catalogueVersion.current === version) catalogueVersion.current++;
     };
-  }, [filtersOpen, locationId, catalogueSearch, catalogueListExpanded]);
+  }, [filtersOpen, locationId, catalogueSearch]);
 
   const loadMoreCatalogue = async () => {
-    if (!catalogueCursor || catalogueBusy || !locationId) return;
+    if (
+      !catalogueCursor ||
+      catalogueBusy ||
+      !locationId ||
+      catalogueSearch === null
+    )
+      return;
     const version = catalogueVersion.current;
     setCatalogueBusy(true);
     try {
@@ -421,8 +468,7 @@ export default function Community() {
     setSelectedItems([]);
     setItemMatch("any");
     setAppliedFilters(null);
-    setCatalogueSearch("");
-    setCatalogueListExpanded(false);
+    setCatalogueSearch(null);
     setCatalogueError("");
   };
 
@@ -442,7 +488,7 @@ export default function Community() {
     );
     setFiltersOpen(false);
     setSubcategorySearch(null);
-    setCatalogueListExpanded(false);
+    setCatalogueSearch(null);
   };
 
   const clearAll = () => {
@@ -481,24 +527,14 @@ export default function Community() {
 
   const toggleSearch = () => {
     setFiltersOpen(false);
-    setCatalogueListExpanded(false);
     setSearchOpen((open) => !open);
   };
 
   const toggleFilters = () => {
     setSearchOpen(false);
-    if (filtersOpen) setCatalogueListExpanded(false);
     setFiltersOpen((open) => !open);
   };
 
-  const toggleCatalogueList = () => {
-    const expanded = !catalogueListExpanded;
-    if (expanded && locationId) setCatalogueBusy(true);
-    setCatalogueListExpanded(expanded);
-  };
-
-  const showCatalogueItems =
-    catalogueListExpanded || catalogueSearch.trim().length > 0;
   const searchSelected = searchOpen;
 
   const all = r.data ?? [];
@@ -608,9 +644,7 @@ export default function Community() {
               />
               <ErrorText message={searchError} />
               <View style={[styles.row, { flexWrap: "wrap" }]}>
-                <Button onPress={submitSearch}>
-                  Search
-                </Button>
+                <Button onPress={submitSearch}>Search</Button>
                 {(searchTerm || searchDraft) !== "" && (
                   <Button
                     secondary
@@ -637,134 +671,45 @@ export default function Community() {
                 match={subcategoryMatch}
                 onMatch={setSubcategoryMatch}
               />
-              <Text style={styles.label}>Filter by items</Text>
-              <Text style={styles.muted}>
-                Choose up to {MAX_FILTER_ITEMS} Costco items to find matching
-                groups.
-              </Text>
-              {selectedItems.length > 0 && (
-                <View style={{ gap: 8 }}>
-                  <Text style={styles.label}>Selected items</Text>
-                  <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
-                    {selectedItems.map((item) => (
-                      <Choice
-                        key={item.id}
-                        label={`${item.name} ×`}
-                        selected
-                        onPress={() => toggleItem(item)}
-                      />
-                    ))}
-                  </View>
-                  <Text style={styles.label}>Match</Text>
-                  <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
-                    <Choice
-                      label="Any selected item"
-                      selected={itemMatch === "any"}
-                      onPress={() => setItemMatch("any")}
-                    />
-                    <Choice
-                      label="All selected items"
-                      selected={itemMatch === "all"}
-                      onPress={() => setItemMatch("all")}
-                    />
-                  </View>
-                </View>
-              )}
-              <Field
-                label="Search Costco items"
-                value={catalogueSearch}
-                onChangeText={(value) => {
+              <CostcoFilterPicker
+                kind="item"
+                options={catalogueItems}
+                selected={selectedItems}
+                onToggle={toggleItem}
+                search={catalogueSearch}
+                onSearch={(value) => {
+                  if (value === catalogueSearch) return;
                   setCatalogueSearch(value);
-                  setCatalogueError("");
-                  setCatalogueBusy(
-                    Boolean(
-                      locationId &&
-                        (catalogueListExpanded || value.trim().length > 0),
-                    ),
-                  );
+                  setCatalogueBusy(value !== null && !!locationId);
                 }}
-                autoCapitalize="none"
-                placeholder="Type an item name"
-              />
-              {locationLoading && (
-                <Text style={styles.muted}>Loading Costco location...</Text>
-              )}
-              <ErrorText message={locationError || catalogueError} />
-              {!catalogueSearch.trim() && (
-                <Button
-                  secondary
-                  icon={
-                    catalogueListExpanded ? "chevron-up" : "list-outline"
-                  }
-                  onPress={toggleCatalogueList}
-                >
-                  {catalogueListExpanded
-                    ? "Hide possible items"
-                    : "Show list of possible items"}
-                </Button>
-              )}
-              {showCatalogueItems &&
-                catalogueItems.map((item) => {
-                  const selected = selectedItems.some(
-                    (current) => current.id === item.id,
-                  );
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${selected ? "Remove" : "Add"} ${item.name} ${selected ? "from" : "to"} item filter`}
-                      accessibilityState={{ selected }}
-                      onPress={() => toggleItem(item)}
-                      style={[
-                        styles.row,
-                        {
-                          minHeight: 54,
-                          paddingVertical: 8,
-                          borderBottomWidth: 1,
-                          borderColor: P.line,
-                        },
-                      ]}
+                match={itemMatch}
+                onMatch={setItemMatch}
+                status={
+                  <>
+                    {(locationLoading || catalogueBusy) && (
+                      <Text style={styles.muted}>Loading Costco items...</Text>
+                    )}
+                    <ErrorText message={locationError || catalogueError} />
+                  </>
+                }
+                showEmpty={
+                  !!locationId &&
+                  !catalogueBusy &&
+                  !locationError &&
+                  !catalogueError
+                }
+                loadMore={
+                  catalogueCursor && (
+                    <Button
+                      secondary
+                      disabled={catalogueBusy}
+                      onPress={() => void loadMoreCatalogue()}
                     >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.h3}>{item.name}</Text>
-                        <Text style={styles.muted}>
-                          {item.packLabel} · {item.category}
-                        </Text>
-                      </View>
-                      <Ionicons
-                        name={
-                          selected ? "checkmark-circle" : "add-circle-outline"
-                        }
-                        size={22}
-                        color={selected ? brand.greenDeep : P.muted}
-                      />
-                    </Pressable>
-                  );
-                })}
-              {showCatalogueItems &&
-                !catalogueBusy &&
-                !locationLoading &&
-                !locationError &&
-                !catalogueError &&
-                catalogueItems.length === 0 && (
-                  <Text style={styles.muted}>
-                    {catalogueSearch.trim()
-                      ? "This item doesn't exist in the Costco catalogue."
-                      : "No possible items are available."}
-                  </Text>
-                )}
-              {showCatalogueItems && catalogueBusy && (
-                <Text style={styles.muted}>Looking for Costco items...</Text>
-              )}
-              {showCatalogueItems && catalogueCursor && (
-                <Button
-                  secondary
-                  disabled={catalogueBusy}
-                  onPress={() => void loadMoreCatalogue()}
-                >
-                  Load more items
-                </Button>
-              )}
+                      Load more items
+                    </Button>
+                  )
+                }
+              />
               <Select
                 label="Pickup place"
                 value={place}
