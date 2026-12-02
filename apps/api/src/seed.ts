@@ -166,11 +166,11 @@ export async function seed(
   });
   // Search terms and share sizes describe the sample baskets. Names, prices,
   // and pack sizes come from the same branch catalogue as the item picker.
-  const samples: [string, string, "community" | "quick", [string, number][]][] =
+  const samples: [string, string[], "community" | "quick", [string, number][]][] =
     [
       [
         "Campus pantry run",
-        "jordan",
+        ["jordan"],
         "community",
         [
           ["Kraft Dinner Original", 4],
@@ -180,7 +180,7 @@ export async function seed(
       ],
       [
         "Roommate restock",
-        "jordan",
+        ["jordan"],
         "community",
         [
           ["sandwich bags", 1],
@@ -190,7 +190,7 @@ export async function seed(
       ],
       [
         "Saturday essentials",
-        "priya",
+        ["priya", "jordan"],
         "community",
         [
           ["noodles", 6],
@@ -198,7 +198,7 @@ export async function seed(
           ["Coca-Cola", 8],
         ],
       ],
-      ["Split a box of snack bars", "jordan", "quick", [["granola bars", 5]]],
+      ["Split a box of snack bars", ["jordan"], "quick", [["granola bars", 5]]],
     ];
   const branch = await first(
     db,
@@ -209,35 +209,9 @@ export async function seed(
   const branchStore = branch
     ? `${branch.retailer_name} · ${branch.location_name}`
     : null;
-  for (const [name, who, kind, searches] of samples) {
+  for (const [name, organizers, kind, searches] of samples) {
     if (!branch) break;
     const previousName = kind === "quick" ? "Split a box of Clif bars" : name;
-    const existing = await first(
-      db,
-      `SELECT id,name,status,deadline,retailer_id,location_id,store,revision FROM orders
-       WHERE name IN (?,?) AND organizer_id=? ORDER BY (name=?) DESC,(status='open') DESC,created_at DESC LIMIT 1`,
-      [name, previousName, `demo-${who}`, name],
-    );
-    // Financial history survives demo refreshes and process restarts.
-    if (
-      existing &&
-      (await first(
-        db,
-        `SELECT 1 AS active WHERE
-      EXISTS(SELECT 1 FROM funding_batches WHERE order_id=?) OR
-      EXISTS(SELECT 1 FROM payments WHERE order_id=?) OR
-      EXISTS(SELECT 1 FROM authorization_quotes WHERE order_id=?)`,
-        [existing.id, existing.id, existing.id],
-      ))
-    )
-      continue;
-    // Keep the sample group and its memberships while it is active; reconcile
-    // its sample basket below. Recreate expired or finished groups.
-    const stale =
-      existing &&
-      (["completed", "cancelled", "locked"].includes(existing.status) ||
-        (existing.status === "open" &&
-          new Date(existing.deadline).getTime() < Date.now() + 6 * 3600000));
     let sampleItems: ItemInput[];
     try {
       const matches = await Promise.all(
@@ -255,119 +229,153 @@ export async function seed(
       break;
     }
     if (!sampleItems.length) continue;
-    if (existing && !stale) {
-      if (["open", "draft"].includes(existing.status)) {
-        const currentItems = await rows(
+    for (const who of organizers) {
+      const existing = await first(
+        db,
+        `SELECT id,name,status,deadline,retailer_id,location_id,store,revision FROM orders
+         WHERE name IN (?,?) AND organizer_id=? ORDER BY (name=?) DESC,(status='open') DESC,created_at DESC LIMIT 1`,
+        [name, previousName, `demo-${who}`, name],
+      );
+      // Financial history survives demo refreshes and process restarts.
+      if (
+        existing &&
+        (await first(
           db,
-          `SELECT name,category,pack_label,share_label,shares_per_pack,pack_count,
-          price_cents,original_price_cents,reference_share_cents,storage,portioning,
-          unit,pack_units,share_units,offer_id,offer_revision
-          FROM order_items WHERE order_id=?`,
-          [existing.id],
-        );
-        const itemsChanged = !sameSampleItems(currentItems, sampleItems);
-        const branchChanged =
-          existing.retailer_id !== "costco" ||
-          existing.location_id !== branch.id ||
-          existing.store !== branchStore;
-        if (itemsChanged || branchChanged || existing.name !== name) {
-          const nextRevision = Number(existing.revision) + 1;
-          await transaction(db, async (c) => {
-            if (itemsChanged) {
-              // Requests, claims, and approvals refer to the old sample basket.
+          `SELECT 1 AS active WHERE
+        EXISTS(SELECT 1 FROM funding_batches WHERE order_id=?) OR
+        EXISTS(SELECT 1 FROM payments WHERE order_id=?) OR
+        EXISTS(SELECT 1 FROM authorization_quotes WHERE order_id=?)`,
+          [existing.id, existing.id, existing.id],
+        ))
+      )
+        continue;
+      // Keep the sample group and its memberships while it is active; reconcile
+      // its sample basket below. Recreate expired or finished groups.
+      const stale =
+        existing &&
+        (["completed", "cancelled", "locked"].includes(existing.status) ||
+          (existing.status === "open" &&
+            new Date(existing.deadline).getTime() < Date.now() + 6 * 3600000));
+      if (existing && !stale) {
+        if (["open", "draft"].includes(existing.status)) {
+          const currentItems = await rows(
+            db,
+            `SELECT name,category,pack_label,share_label,shares_per_pack,pack_count,
+            price_cents,original_price_cents,reference_share_cents,storage,portioning,
+            unit,pack_units,share_units,offer_id,offer_revision
+            FROM order_items WHERE order_id=?`,
+            [existing.id],
+          );
+          const itemsChanged = !sameSampleItems(currentItems, sampleItems);
+          const branchChanged =
+            existing.retailer_id !== "costco" ||
+            existing.location_id !== branch.id ||
+            existing.store !== branchStore;
+          if (itemsChanged || branchChanged || existing.name !== name) {
+            const nextRevision = Number(existing.revision) + 1;
+            await transaction(db, async (c) => {
+              if (itemsChanged) {
+                // Requests, claims, and approvals refer to the old sample basket.
+                await execute(
+                  c,
+                  "DELETE FROM product_requests WHERE order_id=?",
+                  [existing.id],
+                );
+                await execute(
+                  c,
+                  "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'request:%'",
+                  [existing.id],
+                );
+                await execute(
+                  c,
+                  "UPDATE payment_approvals SET status='revoked' WHERE order_id=? AND status='approved'",
+                  [existing.id],
+                );
+                await execute(c, "DELETE FROM order_items WHERE order_id=?", [
+                  existing.id,
+                ]);
+                await insertItems(
+                  c,
+                  existing.id,
+                  sampleItems,
+                  "costco",
+                  branch.id,
+                );
+                // A group from an older seed can lack its organizer membership.
+                await execute(
+                  c,
+                  "INSERT IGNORE INTO memberships(order_id,user_id) VALUES(?,?)",
+                  [existing.id, `demo-${who}`],
+                );
+                await execute(
+                  c,
+                  "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
+                  [existing.id],
+                );
+                await execute(
+                  c,
+                  "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
+                  [`demo-${who}`, existing.id],
+                );
+              }
               await execute(
                 c,
-                "DELETE FROM product_requests WHERE order_id=?",
-                [existing.id],
+                "UPDATE orders SET name=?,store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
+                [name, branchStore, branch.id, nextRevision, existing.id],
               );
-              await execute(
-                c,
-                "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'request:%'",
-                [existing.id],
-              );
-              await execute(
-                c,
-                "UPDATE payment_approvals SET status='revoked' WHERE order_id=? AND status='approved'",
-                [existing.id],
-              );
-              await execute(c, "DELETE FROM order_items WHERE order_id=?", [
-                existing.id,
-              ]);
-              await insertItems(
-                c,
-                existing.id,
-                sampleItems,
-                "costco",
-                branch.id,
-              );
-              await execute(
-                c,
-                "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
-                [existing.id],
-              );
-              await execute(
-                c,
-                "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
-                [`demo-${who}`, existing.id],
-              );
-            }
-            await execute(
-              c,
-              "UPDATE orders SET name=?,store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
-              [name, branchStore, branch.id, nextRevision, existing.id],
-            );
-            if (itemsChanged)
-              await notifyMembers(
-                c,
-                existing.id,
-                "The demo sample items were refreshed. Your previous share claims and requests were reset; please review the group.",
-                `demo-items:${existing.id}:${nextRevision}`,
-              );
-          });
+              if (itemsChanged)
+                await notifyMembers(
+                  c,
+                  existing.id,
+                  "The demo sample items were refreshed. Your previous share claims and requests were reset; please review the group.",
+                  `demo-items:${existing.id}:${nextRevision}`,
+                );
+            });
+          }
         }
+        continue;
       }
-      continue;
+      if (existing) {
+        await execute(db, "DELETE FROM collection_tokens WHERE order_id=?", [
+          existing.id,
+        ]);
+        await execute(db, "DELETE FROM orders WHERE id=?", [existing.id]);
+      }
+      const at = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
+      await transaction(db, async (c) => {
+        const oid = await insertDraft(
+          c,
+          {
+            name,
+            store: branchStore!,
+            retailerId: "costco",
+            locationId: branch.id,
+            kind,
+            visibility: "public",
+            maxMembers: 6,
+            // Three days to join, so sample groups last through a class demo.
+            deadline: at(72),
+            purchaseAt: at(74),
+            pickupAt: at(76),
+            pickupEnd: at(78),
+            pickupLocation: "UVic SUB main lobby",
+            pickupLat: 48.4649,
+            pickupLng: -123.3089,
+            publicPickup: true,
+            cadence: "once",
+            items: sampleItems,
+          },
+          `demo-${who}`,
+        );
+        await execute(c, "UPDATE orders SET status='open' WHERE id=?", [oid]);
+        // Organizers always take a share of their own run.
+        await execute(
+          c,
+          "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
+          [`demo-${who}`, oid],
+        );
+      });
     }
-    if (existing) {
-      await execute(db, "DELETE FROM collection_tokens WHERE order_id=?", [
-        existing.id,
-      ]);
-      await execute(db, "DELETE FROM orders WHERE id=?", [existing.id]);
-    }
-    const at = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
-    await transaction(db, async (c) => {
-      const oid = await insertDraft(
-        c,
-        {
-          name,
-          store: branchStore!,
-          retailerId: "costco",
-          locationId: branch.id,
-          kind,
-          visibility: "public",
-          maxMembers: 6,
-          // Three days to join, so sample groups last through a class demo.
-          deadline: at(72),
-          purchaseAt: at(74),
-          pickupAt: at(76),
-          pickupEnd: at(78),
-          pickupLocation: "UVic SUB main lobby",
-          pickupLat: 48.4649,
-          pickupLng: -123.3089,
-          publicPickup: true,
-          cadence: "once",
-          items: sampleItems,
-        },
-        `demo-${who}`,
-      );
-      await execute(c, "UPDATE orders SET status='open' WHERE id=?", [oid]);
-      // Organizers always take a share of their own run.
-      await execute(
-        c,
-        "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
-        [`demo-${who}`, oid],
-      );
-    });
   }
   // Sample buyers already have a test card saved; Maya adds hers in the app.
   for (const [who, last4] of [

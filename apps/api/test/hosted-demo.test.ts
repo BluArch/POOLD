@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { database, execute } from "../src/db.js";
+import { database, execute, rows } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
 import { seed } from "../src/seed.js";
 import { createApp } from "../src/app.js";
@@ -29,7 +29,14 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       VALUES(?,'costco',?,'warehouse','costco-online-reference','fixture','fixture')`,
       [source, source],
     );
-    for (const name of ["Diced tomatoes", "Soap", "Noodles", "Granola bars"]) {
+    for (const name of [
+      "Diced tomatoes",
+      "Soap",
+      "Noodles",
+      "Goldfish",
+      "Coca-Cola",
+      "Granola bars",
+    ]) {
       const id = randomUUID();
       await execute(
         db,
@@ -47,6 +54,52 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       );
     }
     await seed(db);
+    const saturdayGroups = () =>
+      rows(
+        db,
+        `SELECT id,organizer_id FROM orders WHERE name='Saturday essentials'
+       AND status='open' AND organizer_id IN ('demo-jordan','demo-priya') ORDER BY organizer_id`,
+      );
+    const basket = (orderId: string) =>
+      rows(
+        db,
+        `SELECT name,pack_units,share_units,price_cents FROM order_items WHERE order_id=? ORDER BY name`,
+        [orderId],
+      );
+    const groupsBefore = await saturdayGroups();
+    assert.deepEqual(
+      groupsBefore.map((g) => g.organizer_id),
+      ["demo-jordan", "demo-priya"],
+    );
+    const [jordanSaturday, priyaSaturday] = groupsBefore;
+    const expectedBasket = await basket(priyaSaturday.id);
+    assert.equal(expectedBasket.length, 3);
+    assert.deepEqual(await basket(jordanSaturday.id), expectedBasket);
+
+    await execute(
+      db,
+      "DELETE FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
+      [jordanSaturday.id],
+    );
+    await execute(
+      db,
+      "UPDATE order_items SET name='Legacy Saturday item' WHERE order_id=? ORDER BY name LIMIT 1",
+      [jordanSaturday.id],
+    );
+    await seed(db);
+    assert.deepEqual(await saturdayGroups(), groupsBefore);
+    assert.deepEqual(await basket(jordanSaturday.id), expectedBasket);
+    assert.deepEqual(await basket(priyaSaturday.id), expectedBasket);
+    assert.equal(
+      (
+        await rows(
+          db,
+          "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
+          [jordanSaturday.id],
+        )
+      ).length,
+      1,
+    );
     const [sampleGroup] = await db.query(
       "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
     );
