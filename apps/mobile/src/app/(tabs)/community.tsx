@@ -1,6 +1,6 @@
 import { palette as P } from "../../theme";
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import {
   type CataloguePage,
@@ -13,6 +13,7 @@ import { TourTarget } from "../../components/Tour";
 import {
   Screen,
   Button,
+  Check,
   Choice,
   ErrorText,
   Field,
@@ -96,28 +97,109 @@ function HowItWorks() {
 
 type Frame = "all" | "soon";
 type Day = "any" | "today" | "tomorrow" | "pick";
-type ItemMatch = "any" | "all";
+type MatchMode = "any" | "all";
 type FilterSelection = {
-  subcategory: string;
+  subcategories: string[];
+  subcategoryMatch: MatchMode;
   place: string;
   day: Day;
   picked: Date;
   selectedItems: CatalogueResult[];
-  itemMatch: ItemMatch;
+  itemMatch: MatchMode;
 };
 const MAX_FILTER_ITEMS = 10;
-const ANY_SUBCATEGORY = "All subcategories";
-function CostcoSubcategoryFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+
+function CostcoSubcategoryFilter({
+  selected,
+  onToggle,
+  search,
+  onSearch,
+  match,
+  onMatch,
+}: {
+  selected: string[];
+  onToggle: (label: string) => void;
+  search: string | null;
+  onSearch: (value: string | null) => void;
+  match: MatchMode;
+  onMatch: (mode: MatchMode) => void;
+}) {
   const labels = useResource<string[]>("/catalogue/costco/subcategories");
+  const open = search !== null;
+  const term = search?.trim().toLowerCase() ?? "";
+  const visible = (labels.data ?? []).filter((label) =>
+    label.toLowerCase().includes(term),
+  );
   return (
     <View style={{ gap: 7 }}>
-      <Select
-        label="Costco subcategory"
-        value={value}
-        options={[ANY_SUBCATEGORY, ...(labels.data ?? [])]}
-        onChange={onChange}
+      <Field
+        label="Search Costco subcategories"
+        placeholder="e.g. Crackers"
+        value={search ?? ""}
+        onChangeText={onSearch}
+        autoCapitalize="none"
+        autoCorrect={false}
       />
-      <ResourceState resource={labels} />
+      <Button secondary onPress={() => onSearch(open ? null : "")}>
+        {open ? "Hide subcategories" : "Browse subcategories"}
+      </Button>
+      {open && (
+        <>
+          <ResourceState resource={labels} />
+          {visible.length > 0 ? (
+            <ScrollView
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: 240 }}
+            >
+              {visible.map((label) => (
+                <Check
+                  key={label}
+                  label={label}
+                  value={selected.includes(label)}
+                  onChange={() => onToggle(label)}
+                />
+              ))}
+            </ScrollView>
+          ) : (
+            !labels.loading &&
+            !labels.error && (
+              <Text style={styles.muted}>
+                No matching Costco subcategories.
+              </Text>
+            )
+          )}
+        </>
+      )}
+      {selected.length > 0 && (
+        <View style={{ gap: 7 }}>
+          <Text style={styles.label}>Selected subcategories</Text>
+          <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+            {selected.map((label) => (
+              <Choice
+                key={label}
+                label={`${label} ×`}
+                selected
+                onPress={() => onToggle(label)}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+      {selected.length > 1 && (
+        <View style={[styles.row, { flexWrap: "wrap", gap: 8 }]}>
+          <Choice
+            label="Any selected subcategory"
+            selected={match === "any"}
+            onPress={() => onMatch("any")}
+          />
+          <Choice
+            label="All selected subcategories"
+            selected={match === "all"}
+            onPress={() => onMatch("all")}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -156,12 +238,14 @@ export default function Community() {
     [searchTerm, setSearchTerm] = useState(""),
     [searchError, setSearchError] = useState("");
   const [frame, setFrame] = useState<Frame>("all"),
-    [subcategory, setSubcategory] = useState(ANY_SUBCATEGORY),
+    [subcategories, setSubcategories] = useState<string[]>([]),
+    [subcategoryMatch, setSubcategoryMatch] = useState<MatchMode>("any"),
+    [subcategorySearch, setSubcategorySearch] = useState<string | null>(null),
     [place, setPlace] = useState(ANY_PLACE),
     [day, setDay] = useState<Day>("any"),
     [picked, setPicked] = useState(new Date()),
     [selectedItems, setSelectedItems] = useState<CatalogueResult[]>([]),
-    [itemMatch, setItemMatch] = useState<ItemMatch>("any");
+    [itemMatch, setItemMatch] = useState<MatchMode>("any");
   const [appliedFilters, setAppliedFilters] =
     useState<FilterSelection | null>(null);
   const [locationId, setLocationId] = useState<string | null>(null),
@@ -174,7 +258,7 @@ export default function Community() {
     [catalogueError, setCatalogueError] = useState(""),
     [catalogueListExpanded, setCatalogueListExpanded] = useState(false);
   const catalogueVersion = useRef(0);
-  const activeSubcategory = appliedFilters?.subcategory ?? ANY_SUBCATEGORY;
+  const activeSubcategories = appliedFilters?.subcategories ?? [];
   const activePlace = appliedFilters?.place ?? ANY_PLACE;
   const activeDate = appliedFilters
     ? pickupDate(appliedFilters.day, appliedFilters.picked)
@@ -183,13 +267,14 @@ export default function Community() {
   const activeMatch = appliedFilters?.itemMatch ?? "any";
   const activeSearch = searchOpen ? searchTerm : "";
   const hasDraftFilters =
-    subcategory !== ANY_SUBCATEGORY ||
+    subcategories.length > 0 ||
     place !== ANY_PLACE ||
     day !== "any" ||
     selectedItems.length > 0;
   const query = new URLSearchParams({ scope: "discover" });
-  if (activeSubcategory !== ANY_SUBCATEGORY)
-    query.set("subcategory", activeSubcategory);
+  for (const label of activeSubcategories) query.append("subcategory", label);
+  if (activeSubcategories.length > 1 && appliedFilters)
+    query.set("subcategoryMatch", appliedFilters.subcategoryMatch);
   if (activePlace !== ANY_PLACE) query.set("pickup", activePlace);
   if (activeDate) query.set("date", activeDate);
   if (activeSearch) query.set("search", activeSearch);
@@ -197,7 +282,7 @@ export default function Community() {
   if (activeItems.length) query.set("itemMatch", activeMatch);
   const r = useResource<OrderSummary[]>(`/orders?${query.toString()}`);
   const filtered =
-    activeSubcategory !== ANY_SUBCATEGORY ||
+    activeSubcategories.length > 0 ||
     activePlace !== ANY_PLACE ||
     activeDate !== "" ||
     frame !== "all" ||
@@ -327,7 +412,9 @@ export default function Community() {
   };
 
   const resetFilter = () => {
-    setSubcategory(ANY_SUBCATEGORY);
+    setSubcategories([]);
+    setSubcategoryMatch("any");
+    setSubcategorySearch(null);
     setPlace(ANY_PLACE);
     setDay("any");
     setPicked(new Date());
@@ -343,7 +430,8 @@ export default function Community() {
     setAppliedFilters(
       hasDraftFilters
         ? {
-            subcategory,
+            subcategories: [...subcategories],
+            subcategoryMatch,
             place,
             day,
             picked,
@@ -353,6 +441,7 @@ export default function Community() {
         : null,
     );
     setFiltersOpen(false);
+    setSubcategorySearch(null);
     setCatalogueListExpanded(false);
   };
 
@@ -379,6 +468,14 @@ export default function Community() {
       current.some((selected) => selected.id === item.id)
         ? current.filter((selected) => selected.id !== item.id)
         : [...current, item],
+    );
+  };
+
+  const toggleSubcategory = (label: string) => {
+    setSubcategories((current) =>
+      current.includes(label)
+        ? current.filter((value) => value !== label)
+        : [...current, label],
     );
   };
 
@@ -482,11 +579,13 @@ export default function Community() {
               dark
               icon="filter-outline"
               label={
-                activeSubcategory !== ANY_SUBCATEGORY
-                  ? `Filter · ${activeSubcategory}`
-                  : appliedFilters
-                    ? "Filter · On"
-                    : "Filter"
+                activeSubcategories.length > 1
+                  ? `Filter · ${activeSubcategories.length} subcategories`
+                  : activeSubcategories.length === 1
+                    ? `Filter · ${activeSubcategories[0]}`
+                    : appliedFilters
+                      ? "Filter · On"
+                      : "Filter"
               }
               selected={filtersOpen || appliedFilters !== null}
               onPress={toggleFilters}
@@ -531,8 +630,12 @@ export default function Community() {
             <View style={[styles.section, { gap: 12, padding: 14 }]}>
               <Text style={styles.h3}>Filter groups</Text>
               <CostcoSubcategoryFilter
-                value={subcategory}
-                onChange={setSubcategory}
+                selected={subcategories}
+                onToggle={toggleSubcategory}
+                search={subcategorySearch}
+                onSearch={setSubcategorySearch}
+                match={subcategoryMatch}
+                onMatch={setSubcategoryMatch}
               />
               <Text style={styles.label}>Filter by items</Text>
               <Text style={styles.muted}>
