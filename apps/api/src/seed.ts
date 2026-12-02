@@ -189,7 +189,7 @@ export async function seed(db: Pool) {
     [
       "Campus pantry run",
       "Costco",
-      "maya",
+      "jordan",
       "community",
       [
         pick("kd-24", 4),
@@ -218,7 +218,7 @@ export async function seed(db: Pool) {
     [
       "Split a box of Clif bars",
       "Costco",
-      "maya",
+      "jordan",
       "quick",
       [pick("clif-10", 5)],
     ],

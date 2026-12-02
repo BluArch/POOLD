@@ -91,7 +91,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
   let groupId: string | undefined;
   let changedItemId: string | undefined;
   let changedItemName: string | undefined;
-  let addedJordan = false;
+  let addedMaya = false;
   let migrated = false;
   try {
     process.env.NODE_ENV = "test";
@@ -100,7 +100,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
     await seed(db);
     const group = await first(
       db,
-      "SELECT id,revision FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-maya'",
+      "SELECT id,revision FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
     );
     assert.ok(group);
     groupId = group.id;
@@ -156,27 +156,27 @@ test("demo seeding refreshes existing sample items and resets their claims and r
     );
     const member = await first(
       db,
-      "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
+      "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-maya'",
       [groupId],
     );
     if (!member) {
       await execute(
         db,
-        "INSERT INTO memberships(order_id,user_id) VALUES(?,'demo-jordan')",
+        "INSERT INTO memberships(order_id,user_id) VALUES(?,'demo-maya')",
         [groupId],
       );
-      addedJordan = true;
+      addedMaya = true;
     }
     await execute(
       db,
       `INSERT INTO share_claims(item_id,user_id,quantity)
-      VALUES(?,'demo-jordan',1) ON DUPLICATE KEY UPDATE quantity=1`,
+      VALUES(?,'demo-maya',1) ON DUPLICATE KEY UPDATE quantity=1`,
       [changedItemId],
     );
     await execute(
       db,
       `INSERT INTO product_requests(id,creator_id,name,normalized_name,note,order_id)
-      VALUES(?,'demo-jordan','Seed refresh request',?,'',?)`,
+      VALUES(?,'demo-maya','Seed refresh request',?,'',?)`,
       [requestId, `seed-refresh-${requestId}`, groupId],
     );
 
@@ -197,7 +197,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
     assert.ok(
       await first(
         db,
-        "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
+        "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-maya'",
         [groupId],
       ),
     );
@@ -215,7 +215,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       WHERE i.order_id=?`,
       [groupId],
     );
-    assert.deepEqual(claims.map((claim) => claim.user_id), ["demo-maya"]);
+    assert.deepEqual(claims.map((claim) => claim.user_id), ["demo-jordan"]);
   } finally {
     try {
       if (migrated) {
@@ -234,17 +234,17 @@ test("demo seeding refreshes existing sample items and resets their claims and r
               "UPDATE order_items SET name=? WHERE id=?",
               [changedItemName, changedItemId],
             );
-          if (addedJordan)
+          if (addedMaya)
             await execute(
               db,
               `DELETE c FROM share_claims c JOIN order_items i ON i.id=c.item_id
-              WHERE i.order_id=? AND c.user_id='demo-jordan'`,
+              WHERE i.order_id=? AND c.user_id='demo-maya'`,
               [groupId],
             );
-          if (addedJordan)
+          if (addedMaya)
             await execute(
               db,
-              "DELETE FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
+              "DELETE FROM memberships WHERE order_id=? AND user_id='demo-maya'",
               [groupId],
             );
         }

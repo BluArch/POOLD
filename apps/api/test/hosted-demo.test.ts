@@ -22,7 +22,7 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
     process.env.HOSTED_DEMO_ENABLED = "true";
     await seed(db);
     const [sampleGroup] = await db.query(
-      "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-maya'",
+      "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
     );
     const group = (sampleGroup as { retailer_id: string; location_id: string }[])[0];
     assert.equal(group.retailer_id, "costco");
@@ -57,6 +57,9 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       "demo-maya",
     );
     assert.equal((await fetch(base + "/orders", { headers })).status, 200);
+    const mayaGroups = await fetch(base + "/orders?scope=organizing", { headers });
+    assert.equal(mayaGroups.status, 200);
+    assert.deepEqual(await mayaGroups.json(), []);
     const jordanLogin = await fetch(base + "/auth/demo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

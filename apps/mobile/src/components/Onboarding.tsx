@@ -101,7 +101,7 @@ const SLIDES: Slide[] = [
     bg: roles.buying.header,
     art: (
       <View style={[card, { alignItems: "center" }]}>
-        <Text style={type.mono}>Show this code to Maya</Text>
+        <Text style={type.mono}>Show this code to Jordan</Text>
         <Text style={[type.total, { letterSpacing: 2 }]}>4F2A 9C1B</Text>
         <Badge tone="good">Ready for pickup</Badge>
       </View>
