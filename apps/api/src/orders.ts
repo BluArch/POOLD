@@ -103,10 +103,10 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
       }));
       const matchAll =
         filter.subcategoryMatch === "all" && selectedSubcategories.size > 1;
-      // Join the selected catalogue once, even when every subcategory is selected.
+      // Count matches per order before filtering the outer list of groups.
       clauses.push(
         `(o.retailer_id='costco' OR (o.retailer_id IS NULL AND LOWER(TRIM(o.store))='costco'))
-         AND EXISTS(SELECT 1 FROM order_items oi
+         AND o.id IN (SELECT oi.order_id FROM order_items oi
           LEFT JOIN catalogue_products p ON p.id=oi.catalogue_product_id
           LEFT JOIN catalogue_sources s ON s.id=p.source_id
           JOIN JSON_TABLE(?, '$[*]' COLUMNS (
@@ -116,7 +116,7 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
           )) AS selected ON (
             (s.retailer_id='costco' AND s.access_method<>'synthetic-demo' AND BINARY p.source_product_id=BINARY selected.item_number)
             OR (oi.catalogue_product_id IS NULL AND BINARY oi.name=BINARY selected.snapshot_name))
-          WHERE oi.order_id=o.id AND oi.available=TRUE
+          WHERE oi.available=TRUE
           ${matchAll ? "GROUP BY oi.order_id HAVING COUNT(DISTINCT BINARY selected.subcategory)=?" : ""})`,
       );
       params.push(JSON.stringify(selectedProducts));
