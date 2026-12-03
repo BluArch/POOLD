@@ -116,6 +116,19 @@ export async function approveBasket(
       "Wait for closure finalization before recovering approval.",
     );
   const q = await quoteFor(c, o, uid);
+  return recordBasketApproval(c, o.organizer_id, q, hash, amount, now);
+}
+
+/** The caller holds the order lock and has checked that approval is allowed at this time. */
+export async function recordBasketApproval(
+  c: PoolConnection,
+  organizerId: string,
+  q: Awaited<ReturnType<typeof quoteFor>>,
+  hash: string,
+  amount: number,
+  now: Date,
+) {
+  const { orderId: oid, memberId: uid } = q.details;
   if (!q.mine) fail(409, "EMPTY_BASKET", "Select shares before approving.");
   if (!q.profile?.ready)
     fail(409, "CARD_REQUIRED", "Save a payment method first.");
@@ -129,7 +142,7 @@ export async function approveBasket(
     const connected = await first(
       c,
       "SELECT * FROM connected_accounts WHERE organizer_id=?",
-      [o.organizer_id],
+      [organizerId],
     );
     if (!connected?.payouts_enabled || !connected.instant_eligible)
       fail(

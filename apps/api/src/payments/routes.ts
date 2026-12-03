@@ -20,6 +20,8 @@ import { hash, token } from "../security.js";
 import {
   quoteFor,
   approveBasket,
+  recordBasketApproval,
+  prepareClose,
   invalidateApprovals,
   profile,
   json,
@@ -449,6 +451,7 @@ export function paymentRoutes(db: Pool, production = false) {
     const body = z
       .object({
         agreed: z.literal(true),
+        closeNow: z.boolean().default(false),
         scheduleInOneMinute: z.boolean().default(false),
       })
       .parse(req.body);
@@ -462,8 +465,13 @@ export function paymentRoutes(db: Pool, production = false) {
     const deadline = await transaction(db, async (c) => {
       const o = await getOrder(c, oid, uid, undefined, true);
       owner(o, uid);
-      if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
-        fail(409, "GROUP_CLOSED", "Schedule the sample run before closure.");
+      const now = new Date();
+      if (o.status !== "open" || new Date(o.deadline) <= now)
+        fail(
+          409,
+          "GROUP_CLOSED",
+          "This demo action requires an open group before its deadline.",
+        );
       const buyers = await rows(
         c,
         "SELECT user_id FROM memberships WHERE order_id=? AND user_id<>?",
@@ -485,7 +493,7 @@ export function paymentRoutes(db: Pool, production = false) {
           "DEMO_ONLY",
           "Sandbox provider cards cannot use simulated consent.",
         );
-      if (body.scheduleInOneMinute) {
+      if (body.closeNow || body.scheduleInOneMinute) {
         const problem = await closeProblem(c, o);
         if (problem) fail(409, problem.code, problem.message);
         const basket = await basketSnapshot(c, oid);
@@ -495,12 +503,12 @@ export function paymentRoutes(db: Pool, production = false) {
           fail(
             409,
             "UNDERFUNDED_CLAIMS",
-            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before scheduling closure.`,
+            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before closing shares.`,
           );
         }
         if (basket.problems.length)
           fail(409, "INCOMPLETE_PACKS", basket.problems.join(" "));
-        o.deadline = new Date(Date.now() + 60000);
+        o.deadline = body.closeNow ? now : new Date(now.getTime() + 60000);
         o.revision = Number(o.revision) + 1;
         await execute(c, "UPDATE orders SET deadline=?,revision=? WHERE id=?", [
           o.deadline,
@@ -518,16 +526,19 @@ export function paymentRoutes(db: Pool, production = false) {
             "Sandbox provider cards cannot use simulated consent.",
           );
         if (q.mine)
-          await approveBasket(
+          await recordBasketApproval(
             c,
-            oid,
-            buyer.user_id,
+            o.organizer_id,
+            q,
             q.fingerprint,
             q.mine.totalCents,
+            now,
           );
       }
+      if (body.closeNow) await prepareClose(c, o, now);
       return o.deadline;
     });
+    if (body.closeNow) await flush();
     res.json({ ok: true, deadline });
   });
   r.post("/orders/:id/payment-action", verified, async (req, res) => {

@@ -354,12 +354,12 @@ export function PaymentWorkflowPanel({
               perform(() =>
                 post(`/orders/${v.order.id}/demo-payment-approvals`, {
                   agreed: true,
-                  scheduleInOneMinute: true,
+                  closeNow: true,
                 }),
               )
             }
           >
-            Demo: approve sample buyers and schedule closure in one minute
+            Demo: approve sample buyers and close shares now
           </Button>
         )}
       {state && !state.viable && v.order.status === "open" && (

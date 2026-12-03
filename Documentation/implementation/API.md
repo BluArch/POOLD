@@ -35,7 +35,7 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 | POST | `/orders/:id/invite` | `{email}`; in-app invitation for existing user, email link for new user |
 | PUT | `/orders/:id/claims` | Replaces the member’s selection using `{revision,attending,claims:[{itemId,quantity}]}`. Accepts an invite query for a first private claim. A larger organizer selection that leaves a qualifying list below its buyer target returns 409 `ORGANIZER_SHARE_BUDGET`. |
 | POST | `/orders/:id/demo-buyers` | After the demo organizer claims a share, sample buyers fill the remaining shares across all available packs within the group's membership limit. |
-| POST | `/orders/:id/demo-payment-approvals` | With `scheduleInOneMinute: true`, checks the organizer's share, actual buyer funding and pack coverage before changing the deadline and recording sample approvals. |
+| POST | `/orders/:id/demo-payment-approvals` | `closeNow: true` checks the organizer's share, buyer funding and pack coverage, records approvals from sample buyers, closes shares and processes simulated payments in the same request. Older clients can still use `scheduleInOneMinute: true` to schedule closure. |
 | PATCH | `/orders/:id/items/:itemId` | Organizer `{priceCents?,available?,bought?,shortfallDecision?}` |
 | POST | `/orders/:id/status` | Organizer `{status}`; lock/shop/ready/complete/cancel |
 | POST | `/orders/:id/pack` | Organizer `{userId,packed}` |
