@@ -312,11 +312,6 @@ export async function seed(
                   "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
                   [existing.id],
                 );
-                await execute(
-                  c,
-                  "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
-                  [`demo-${who}`, existing.id],
-                );
               }
               await execute(
                 c,
@@ -368,12 +363,6 @@ export async function seed(
           `demo-${who}`,
         );
         await execute(c, "UPDATE orders SET status='open' WHERE id=?", [oid]);
-        // Organizers always take a share of their own run.
-        await execute(
-          c,
-          "INSERT INTO share_claims(item_id,user_id,quantity) SELECT id,?,1 FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
-          [`demo-${who}`, oid],
-        );
       });
     }
   }

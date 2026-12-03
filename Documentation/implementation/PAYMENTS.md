@@ -25,7 +25,7 @@ npm run db:migrate
 npm run dev
 ```
 
-`PAYMENTS_PROVIDER=demo` is the default. Card setup selects a clearly labeled simulated card outcome, sends no card number, and never contacts Stripe. For a demo organizer whose buyers are all sample actors, the group offers an explicit **Demo: approve sample buyers and schedule closure in one minute** action. It replaces the schedule and simulates fresh consent from those actors; a real buyer cannot be impersonated. Underfunded groups still cannot charge: use realistic funded grocery quantities rather than inflating prices or silently subsidizing the reward.
+`PAYMENTS_PROVIDER=demo` is the default. Card setup selects a clearly labeled simulated card outcome, sends no card number, and never contacts Stripe. When all buyers are sample accounts, the demo organizer can select **Demo: approve sample buyers and close shares now**. POOLD checks the funded claims and pack coverage, records fresh sample approvals for the new closing time, and locks shares in one transaction. It then processes the simulated payments immediately. Shopping opens once the simulated grocery payout is confirmed. Regular buyers approve their own baskets for the scheduled deadline.
 
 Migrations 012–015 preserve old financial tables, add scheduled profiles/approvals/batches/instructions/recovery history/operations/payouts and seed a clearly simulated CA$10,000 demo reserve. Stripe reserve allocation starts at zero and must be backed by separately verified platform-owned funds. Reserves cover post-purchase refund/reward gaps and approved supplemental costs; they do not bypass initial pricing viability. Unavailable reserves leave payouts needing attention instead of inventing funding or using another group's allocation.
 

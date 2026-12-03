@@ -91,13 +91,8 @@ export function fulfillment(db: Pool) {
       } else if (next[o.status] !== status)
         fail(409, "INVALID_TRANSITION", "Follow the order steps in sequence.");
       // Scheduled closure freezes current approvals; charging/funding run outside this transaction.
-      if (status === "locked") {
-        const now = new Date();
-        const problem = await closeProblem(c, o, { needBuyers: false });
-        if (problem && new Date(o.deadline) > now)
-          fail(409, problem.code, problem.message);
-        if ((await prepareClose(c, o, now, !!problem)) === "cancelled") return;
-      }
+      if (status === "locked" && (await prepareClose(c, o)) === "cancelled")
+        return;
       if (
         status === "ready" &&
         !(await first(
@@ -702,38 +697,4 @@ export async function markNoShow(
     `${o.name}: you missed pickup and the 24-hour hold ended. Your bag and payment go to the organizer, and a no-show was added to your account.`,
     `no-show:${o.id}:${userId}`,
   );
-}
-
-/**
- * Why shares can't close yet: the organizer must have their own shares (POOLD
- * is for splitting your own trip) and someone else must have joined.
- */
-export async function closeProblem(
-  c: DB,
-  o: { id: string; organizer_id: string },
-  { needBuyers = true } = {},
-) {
-  const mine = await first(
-    c,
-    "SELECT COALESCE(SUM(s.quantity),0) AS n FROM share_claims s JOIN order_items i ON i.id=s.item_id WHERE i.order_id=? AND s.user_id=? AND i.available=TRUE",
-    [o.id, o.organizer_id],
-  );
-  if (!Number(mine.n))
-    return {
-      code: "ORGANIZER_SHARE",
-      message:
-        "Add your own shares first. Organizers split runs they’re shopping for anyway.",
-    };
-  if (!needBuyers) return null;
-  const others = await first(
-    c,
-    "SELECT COUNT(DISTINCT s.user_id) AS n FROM share_claims s JOIN order_items i ON i.id=s.item_id WHERE i.order_id=? AND s.user_id<>? AND i.available=TRUE",
-    [o.id, o.organizer_id],
-  );
-  if (!Number(others.n))
-    return {
-      code: "NO_BUYERS",
-      message: "Nobody else has joined yet, so there’s nothing to split.",
-    };
-  return null;
 }

@@ -203,21 +203,13 @@ export function draftFunding(
     target = publishTarget(buyers);
     targets.set(buyers, target);
   }
-  let listCents = 0;
-  let lowestShare = Infinity;
-  for (const item of items) {
-    listCents += item.packCount * item.priceCents;
-    lowestShare = Math.min(
-      lowestShare,
-      Math.ceil(item.priceCents / item.sharesPerPack),
-    );
-  }
-  const organizerShareCents = items.length ? lowestShare : 0;
-  const buyerGroceriesCents = listCents - organizerShareCents;
+  const buyerGroceriesCents = items.reduce(
+    (sum, item) => sum + item.packCount * item.priceCents,
+    0,
+  );
   return {
     ...target,
     buyers,
-    organizerShareCents,
     buyerGroceriesCents,
     additionalCents: Math.max(0, target.targetCents - buyerGroceriesCents),
   };
@@ -229,14 +221,13 @@ export function organizerClaimFunding(
   maxMembers: number,
 ) {
   const plan = draftFunding(items, maxMembers);
-  const listCents = plan.buyerGroceriesCents + plan.organizerShareCents;
   const buyerBudget = (field: "mine" | "selected") => {
     const own = items.reduce(
       (sum, item) =>
         sum + Math.ceil((item.priceCents * item[field]) / item.sharesPerPack),
       0,
     );
-    return listCents - Math.max(own, plan.organizerShareCents);
+    return plan.buyerGroceriesCents - own;
   };
   const buyerCents = buyerBudget("selected");
   const additionalCents = Math.max(0, plan.targetCents - buyerCents);

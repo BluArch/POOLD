@@ -5,9 +5,8 @@ import {
   cancelSupplement,
 } from "./supplements.js";
 import { Router } from "express";
-import { money } from "@poold/contracts";
+import { money, type User } from "@poold/contracts";
 import { draftFunding } from "@poold/contracts/funding";
-import { closeProblem } from "../fulfillment.js";
 import { basketSnapshot } from "./baskets.js";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
@@ -20,6 +19,8 @@ import { hash, token } from "../security.js";
 import {
   quoteFor,
   approveBasket,
+  recordBasketApproval,
+  prepareClose,
   invalidateApprovals,
   profile,
   json,
@@ -30,6 +31,7 @@ import {
   RETRY_LIMIT,
 } from "./engine.js";
 import { runPaymentReconciliation } from "./reconcile.js";
+import { postJournal } from "./journal.js";
 import { createTestSetup, stripeTestClient } from "./stripe-test.js";
 import { PILOT_POLICY } from "./fee-engine.js";
 export function paymentRoutes(db: Pool, production = false) {
@@ -43,7 +45,10 @@ export function paymentRoutes(db: Pool, production = false) {
     await runPaymentReconciliation(db, production);
   };
   const allowed = async (oid: string, uid: string) => getOrder(db, oid, uid);
-  const result = async (oid: string, uid: string) => {
+  const demoReturnsEnabled = (user: User) =>
+    user.demo && process.env.PAYMENTS_PROVIDER !== "stripe_test";
+  const result = async (oid: string, user: User) => {
+    const uid = user.id;
     const o = await allowed(oid, uid),
       q = await quoteFor(db, o, uid),
       b = await first(db, "SELECT * FROM funding_batches WHERE order_id=?", [
@@ -154,6 +159,21 @@ export function paymentRoutes(db: Pool, production = false) {
                 "SELECT amount_cents,recovered_cents,status FROM funding_advance_recoveries WHERE order_id=?",
                 [oid],
               ),
+              outstandingAdvances: (await rows(
+                db,
+                `SELECT r.order_id AS orderId,o.name,b.provider,
+                        r.amount_cents-r.recovered_cents AS remainingCents
+                 FROM funding_advance_recoveries r JOIN orders o ON o.id=r.order_id
+                 JOIN funding_batches b ON b.order_id=r.order_id
+                 WHERE r.organizer_id=? AND r.status='due' AND (r.order_id=? OR ? IN ('open','locked','shopping'))
+                 ORDER BY r.created_at,r.order_id`,
+                [uid, oid, o.status],
+              )).map((advance) => ({
+                orderId: advance.orderId,
+                name: advance.name,
+                remainingCents: advance.remainingCents,
+                canSimulateReturn: demoReturnsEnabled(user) && advance.provider === "demo",
+              })),
               groceryCents:
                 b?.grocery_cents ?? q.snapshot.pricing?.budgetCents ?? 0,
               rewardCents:
@@ -170,11 +190,63 @@ export function paymentRoutes(db: Pool, production = false) {
     };
   };
   r.get("/orders/:id/payment-preview", verified, async (req, res) =>
-    res.json(await result(req.params.id as string, req.user!.id)),
+    res.json(await result(req.params.id as string, req.user!)),
   );
   r.get("/orders/:id/payment-status", verified, async (req, res) =>
-    res.json(await result(req.params.id as string, req.user!.id)),
+    res.json(await result(req.params.id as string, req.user!)),
   );
+  r.post("/orders/:id/demo-return-advance", verified, async (req, res) => {
+    const oid = req.params.id as string;
+    const uid = req.user!.id;
+    if (!demoReturnsEnabled(req.user!))
+      fail(
+        403,
+        "DEMO_ONLY",
+        "Only a demo organizer can simulate an advance return.",
+      );
+    await transaction(db, async (c) => {
+      const o = await getOrder(c, oid, uid, undefined, true);
+      owner(o, uid);
+      const advance = await first(
+        c,
+        `SELECT r.*,b.provider FROM funding_advance_recoveries r
+         JOIN funding_batches b ON b.order_id=r.order_id
+         WHERE r.order_id=? AND r.organizer_id=? FOR UPDATE`,
+        [oid, uid],
+      );
+      if (o.status !== "cancelled" || !advance)
+        fail(
+          409,
+          "NO_ADVANCE",
+          "This group has no cancelled grocery advance to return.",
+        );
+      if (advance.provider !== "demo")
+        fail(
+          403,
+          "DEMO_ONLY",
+          "This advance requires a verified return through support.",
+        );
+      if (advance.status === "recovered") return;
+      const amount = advance.amount_cents - advance.recovered_cents;
+      if (amount > 0)
+        await postJournal(
+          c,
+          `demo-advance-return:${oid}`,
+          "Simulated grocery advance return",
+          [
+            { account: "provider_receivable", debitCents: amount },
+            { account: "grocery_liability", creditCents: amount },
+          ],
+        );
+      await execute(
+        c,
+        "UPDATE funding_advance_recoveries SET recovered_cents=amount_cents,status='recovered' WHERE order_id=?",
+        [oid],
+      );
+    });
+    await flush();
+    res.json({ ok: true });
+  });
   r.post("/orders/:id/payment-approve", verified, async (req, res) => {
     const oid = req.params.id as string;
     await allowed(oid, req.user!.id);
@@ -205,7 +277,7 @@ export function paymentRoutes(db: Pool, production = false) {
     const b = agreed.parse(req.body);
     await retryPayment(db, oid, req.user!.id, b.fingerprint, b.amountCents);
     await flush();
-    res.json(await result(oid, req.user!.id));
+    res.json(await result(oid, req.user!));
   });
   r.post("/orders/:id/takeover-quote", verified, async (req, res) => {
     const oid = req.params.id as string,
@@ -260,7 +332,7 @@ export function paymentRoutes(db: Pool, production = false) {
       b.amountCents,
     );
     await flush();
-    res.json(await result(oid, req.user!.id));
+    res.json(await result(oid, req.user!));
   });
   r.post("/orders/:id/funding-confirm", verified, async (req, res) => {
     const oid = req.params.id as string,
@@ -449,6 +521,7 @@ export function paymentRoutes(db: Pool, production = false) {
     const body = z
       .object({
         agreed: z.literal(true),
+        closeNow: z.boolean().default(false),
         scheduleInOneMinute: z.boolean().default(false),
       })
       .parse(req.body);
@@ -462,8 +535,13 @@ export function paymentRoutes(db: Pool, production = false) {
     const deadline = await transaction(db, async (c) => {
       const o = await getOrder(c, oid, uid, undefined, true);
       owner(o, uid);
-      if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
-        fail(409, "GROUP_CLOSED", "Schedule the sample run before closure.");
+      const now = new Date();
+      if (o.status !== "open" || new Date(o.deadline) <= now)
+        fail(
+          409,
+          "GROUP_CLOSED",
+          "This demo action requires an open group before its deadline.",
+        );
       const buyers = await rows(
         c,
         "SELECT user_id FROM memberships WHERE order_id=? AND user_id<>?",
@@ -485,22 +563,26 @@ export function paymentRoutes(db: Pool, production = false) {
           "DEMO_ONLY",
           "Sandbox provider cards cannot use simulated consent.",
         );
-      if (body.scheduleInOneMinute) {
-        const problem = await closeProblem(c, o);
-        if (problem) fail(409, problem.code, problem.message);
+      if (body.closeNow || body.scheduleInOneMinute) {
         const basket = await basketSnapshot(c, oid);
+        if (!basket.baskets.length)
+          fail(
+            409,
+            "NO_BUYERS",
+            "Buyers need to claim shares before you close the demo group.",
+          );
         if (!basket.pricing?.formationMet) {
           const claimed = basket.pricing?.budgetCents ?? 0;
           const target = draftFunding([], o.max_members).targetCents;
           fail(
             409,
             "UNDERFUNDED_CLAIMS",
-            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before scheduling closure.`,
+            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before closing shares.`,
           );
         }
         if (basket.problems.length)
           fail(409, "INCOMPLETE_PACKS", basket.problems.join(" "));
-        o.deadline = new Date(Date.now() + 60000);
+        o.deadline = body.closeNow ? now : new Date(now.getTime() + 60000);
         o.revision = Number(o.revision) + 1;
         await execute(c, "UPDATE orders SET deadline=?,revision=? WHERE id=?", [
           o.deadline,
@@ -518,16 +600,19 @@ export function paymentRoutes(db: Pool, production = false) {
             "Sandbox provider cards cannot use simulated consent.",
           );
         if (q.mine)
-          await approveBasket(
+          await recordBasketApproval(
             c,
-            oid,
-            buyer.user_id,
+            o.organizer_id,
+            q,
             q.fingerprint,
             q.mine.totalCents,
+            now,
           );
       }
+      if (body.closeNow) await prepareClose(c, o, now);
       return o.deadline;
     });
+    if (body.closeNow) await flush();
     res.json({ ok: true, deadline });
   });
   r.post("/orders/:id/payment-action", verified, async (req, res) => {

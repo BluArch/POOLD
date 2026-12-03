@@ -256,8 +256,8 @@ function DraftForm({ id }: { id?: string }) {
         <View style={[styles.note, { gap: 4 }]}>
           <Text style={styles.label}>Before you start</Text>
           <Text style={styles.text}>
-            Groups are for trips you’re making anyway: you’ll add at least one
-            share for yourself after publishing.
+            You can shop just for the buyers. If you’d like groceries for
+            yourself too, choose your shares after publishing.
           </Text>
         </View>
       )}

@@ -21,9 +21,8 @@ export function DraftFundingNotice({
     >
       <Text style={styles.text}>
         You can save a draft at any amount. To publish, add enough items or
-        packs for buyers to cover the organizer reward and payment fees. The
-        estimate sets aside one lowest-priced share for you (
-        {money(plan.organizerShareCents)}) and allows for up to {plan.buyers}{" "}
+        packs for buyers to cover the organizer reward and payment fees. All
+        shares are available to buyers. The estimate allows for up to {plan.buyers}{" "}
         buyer {plan.buyers === 1 ? "payment" : "payments"}.
       </Text>
       <Text style={styles.muted}>

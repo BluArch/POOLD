@@ -108,7 +108,9 @@ export function OrganizerView({
   const readOnly = viewing < Math.min(current, 2);
   return (
     <>
-      <PaymentWorkflowPanel view={v} refresh={refresh} />
+      {(o.status !== "locked" || viewing !== 1) && (
+        <PaymentWorkflowPanel view={v} refresh={refresh} />
+      )}
       <StepBar current={current} viewing={viewing} onSelect={setViewing} />
       {readOnly && (
         <View style={[styles.note, styles.row, { gap: 10 }]}>
@@ -325,21 +327,15 @@ function CollectStep({
   return (
     <>
       {!readOnly && !myShare && (
-        <View
-          style={[
-            styles.card,
-            { gap: 8, borderWidth: 2, borderColor: brand.orange },
-          ]}
-        >
-          <Text style={styles.h3}>Add your own share</Text>
+        <View style={[styles.card, { gap: 8 }]}>
+          <Text style={styles.h3}>Shopping for yourself too?</Text>
           <Text style={styles.text}>
-            Organizers split runs they’re shopping for anyway, so you need at
-            least one share before shares can close. You pay for it at the
-            store, with no fee.
+            Your shares are optional. If you choose any, you’ll pay for them at
+            the store.
           </Text>
           {onMyShare && (
-            <Button icon="add" onPress={onMyShare}>
-              Add my share
+            <Button secondary icon="add" onPress={onMyShare}>
+              Choose my shares
             </Button>
           )}
         </View>
@@ -422,13 +418,11 @@ function CollectStep({
           label="Lock share selections"
           warning="Members can’t change their shares after this. Only current approved baskets are charged at the scheduled deadline. Grocery funds must be accessible before shopping."
           refresh={refresh}
-          disabled={!myShare || Date.parse(o.deadline) > Date.now()}
+          disabled={Date.parse(o.deadline) > Date.now()}
           blocker={
-            !myShare
-              ? "Add your own share first: open the My share tab. You pay for it at the store."
-              : Date.parse(o.deadline) > Date.now()
-                ? `Scheduled closure: ${when(o.deadline)}. Buyers approved this timing; the group cannot charge early.`
-                : undefined
+            Date.parse(o.deadline) > Date.now()
+              ? `Shares close at ${when(o.deadline)}, the time buyers approved.`
+              : undefined
           }
         />
       )}
@@ -619,14 +613,14 @@ function DemoBuyers({
     <View style={[styles.note, { gap: 8 }]}>
       <Text style={styles.label}>Demo</Text>
       <Text style={styles.text}>
-        Pick your own share first. Sample buyers can then claim every remaining
-        share across all listed packs.
+        Sample buyers will claim all remaining shares. If you want any for
+        yourself, choose them before adding sample buyers.
       </Text>
       <ErrorText message={a.error} />
       <Button
         secondary
         icon="people-outline"
-        disabled={a.busy || !v.myClaims.some((c) => c.available && c.quantity > 0)}
+        disabled={a.busy}
         onPress={() =>
           void a.run(async () => {
             await post(`/orders/${v.order.id}/demo-buyers`, {});
@@ -754,32 +748,42 @@ function ShopStep({
         </Collapsible>
       )}
       {!readOnly && o.status === "locked" && (
-        <Advance
-          view={v}
-          to="shopping"
-          label="Start shopping"
-          warning="The complete grocery payout must already be confirmed. Starting shopping does not charge members again."
-          refresh={refresh}
-          disabled={
-            pending > 0 ||
-            needed.length === 0 ||
-            v.paymentFundingStatus !== "funded"
-          }
-          blocker={
-            v.paymentFundingStatus === "approval_needed" && shortfall > 0
-              ? `Buyers claimed ${money(v.payouts?.groceryCents ?? 0)} in groceries. The markup and service fees fell ${money(shortfall)} short of covering the reward and payment costs. Repeat the list to pick a smaller share for yourself and give buyers a new deadline to claim the rest.`
-              : v.paymentFundingStatus !== "funded"
-                ? "Check Group funding for the next step. Shopping opens once the grocery payout is confirmed."
+        <>
+          <PaymentWorkflowPanel view={v} refresh={refresh} />
+          <Advance
+            view={v}
+            to="shopping"
+            label="Start shopping"
+            warning="The complete grocery payout must already be confirmed. Starting shopping does not charge members again."
+            refresh={refresh}
+            disabled={
+              pending > 0 ||
+              needed.length === 0 ||
+              v.paymentFundingStatus !== "funded"
+            }
+            blocker={
+              v.paymentFundingStatus === "approval_needed" && shortfall > 0
+                ? `Buyers claimed ${money(v.payouts?.groceryCents ?? 0)} in groceries. The markup and service fees fell ${money(shortfall)} short of covering the reward and payment costs. Repeat the list as a draft to give buyers a new deadline to claim enough groceries.`
                 : pending > 0
                   ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
                   : needed.length === 0
                     ? "Nothing to buy. Select Cancel group to end this run."
                     : undefined
-          }
-        />
+            }
+          />
+        </>
       )}
       {!readOnly && shopping && (
         <>
+          {needed.length > 0 && (
+            <Collapsible title="Report a store price difference">
+              <StorePriceAdjustment
+                orderId={o.id}
+                items={needed}
+                refresh={refresh}
+              />
+            </Collapsible>
+          )}
           {bought === needed.length && (
             <ProofUpload view={v} refresh={refresh} />
           )}
@@ -815,8 +819,7 @@ function ShopItem({
   refresh: () => Promise<void>;
   readOnly: boolean;
 }) {
-  const [price, setPrice] = useState(String(i.priceCents / 100)),
-    a = useAction();
+  const a = useAction();
   const shopping = v.order.status === "shopping";
   const patch = (change: object) =>
     a.run(async () => {
@@ -939,38 +942,89 @@ function ShopItem({
           </View>
         </View>
       )}
-      {!readOnly && i.available && (
-        <Collapsible title="Price changed?" summary="Update the pack price">
-          <Field
-            label={`Pack price for ${i.name} (CAD)`}
-            value={price}
-            onChangeText={setPrice}
-            keyboardType="decimal-pad"
-          />
-          <Button
-            secondary
-            disabled={a.busy}
-            onPress={() =>
-              void (shopping && Math.round(Number(price) * 100) > i.priceCents
-                ? a.run(async () => {
-                    await post(`/orders/${v.order.id}/supplement-propose`, {
-                      itemId: i.id,
-                      priceCents: Math.round(Number(price) * 100),
-                    });
-                    await refresh();
-                  })
-                : patch({ priceCents: Math.round(Number(price) * 100) }))
-            }
-          >
-            {shopping && Math.round(Number(price) * 100) > i.priceCents
-              ? "Request approval for price increase"
-              : "Update price"}
-          </Button>
-        </Collapsible>
-      )}
       {!!i.storage && <Text style={styles.muted}>{i.storage}</Text>}
       <ErrorText message={a.error} />
     </View>
+  );
+}
+
+function StorePriceAdjustment({
+  orderId,
+  items,
+  refresh,
+}: {
+  orderId: string;
+  items: Item[];
+  refresh: () => Promise<void>;
+}) {
+  const [itemId, setItemId] = useState("");
+  const [priceCents, setPriceCents] = useState<number | null>(null);
+  const [confirmation, setConfirmation] = useState("");
+  const item = items.find((i) => i.id === itemId);
+  const action = useAction();
+  const save = async () => {
+    if (!item || !priceCents || priceCents === item.priceCents) return;
+    if (priceCents > item.priceCents) {
+      await post(`/orders/${orderId}/supplement-propose`, {
+        itemId,
+        priceCents,
+      });
+      setConfirmation(
+        `Buyer approval requested for ${item.name} at ${money(priceCents)} per pack.`,
+      );
+    } else {
+      await api(`/orders/${orderId}/items/${itemId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ priceCents }),
+      });
+      setConfirmation(`Updated ${item.name} to ${money(priceCents)} per pack.`);
+    }
+    setItemId("");
+    setPriceCents(null);
+    await refresh();
+  };
+  return (
+    <>
+      <Text style={styles.label}>Which item has a different price?</Text>
+      {items.map((i) => (
+        <Choice
+          key={i.id}
+          label={`${i.name} · ${money(i.priceCents)} per pack`}
+          selected={i.id === itemId}
+          onPress={() => {
+            setItemId(i.id);
+            setPriceCents(i.priceCents);
+            setConfirmation("");
+          }}
+        />
+      ))}
+      {item && (
+        <>
+          <CurrencyField
+            label="Store price per pack (CAD)"
+            valueCents={priceCents}
+            onChangeCents={setPriceCents}
+          />
+          <Button
+            secondary
+            disabled={
+              action.busy || !priceCents || priceCents === item.priceCents
+            }
+            onPress={() => void action.run(save)}
+          >
+            {priceCents && priceCents > item.priceCents
+              ? "Request buyer approval for increase"
+              : "Update pack price"}
+          </Button>
+        </>
+      )}
+      {!!confirmation && (
+        <Text accessibilityLiveRegion="polite" style={styles.muted}>
+          {confirmation}
+        </Text>
+      )}
+      <ErrorText message={action.error} />
+    </>
   );
 }
 
@@ -1355,7 +1409,7 @@ function MoneyCard({ view: v }: { view: OrderView }) {
         </View>
       )}
       <Text style={[type.mono, { fontSize: 12 }]}>
-        Your own share isn’t included: you pay for it at the store.
+        You pay for any personal shares at the store.
       </Text>
     </View>
   );

@@ -604,7 +604,9 @@ function ShareChooser({
                   ? "Saving…"
                   : v.myClaims.length
                     ? "Release all my shares"
-                    : "Choose at least one share"}
+                    : v.isOrganizer
+                      ? "No personal shares selected"
+                      : "Choose at least one share"}
               </Button>
             ) : (
               <Button disabled={!changed || funding?.blocked} onPress={() => setConfirming(true)}>

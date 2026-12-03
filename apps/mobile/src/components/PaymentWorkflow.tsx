@@ -53,7 +53,6 @@ export function PaymentWorkflowPanel({
   const shortfall = v.payouts?.fundingShortfallCents ?? 0;
   const target = draftFunding([], v.order.maxMembers).targetCents;
   const claimed = state?.organizer?.groceryCents ?? 0;
-  const hasOwnShare = v.myClaims.some((c) => c.available && c.quantity > 0);
   useEffect(() => {
     setAgreed(false);
     void resource.refresh();
@@ -87,10 +86,13 @@ export function PaymentWorkflowPanel({
           : "Demo simulation — no money moves"}
       </Text>
       <Text accessibilityLiveRegion="polite" style={styles.label}>
-        {fundingStatusLabel(
-          state?.status,
-          v.order.status === "locked" && state?.viable === false,
-        )}
+        {v.order.status === "locked" &&
+        !!state?.organizer?.outstandingAdvances?.length
+          ? "Waiting for a grocery advance return"
+          : fundingStatusLabel(
+              state?.status,
+              v.order.status === "locked" && state?.viable === false,
+            )}
       </Text>
       {q && !v.isOrganizer && (
         <>
@@ -274,17 +276,36 @@ export function PaymentWorkflowPanel({
         ))}
       {state?.organizer && (
         <>
-          {state.organizer.advanceRecovery?.status === "due" && (
-            <Text style={styles.text}>
-              Unused grocery advance return pending:{" "}
-              {money(
-                state.organizer.advanceRecovery.amount_cents -
-                  state.organizer.advanceRecovery.recovered_cents,
+          {state.organizer.outstandingAdvances?.map((advance) => (
+            <View key={advance.orderId} style={styles.note}>
+              <Text style={styles.h3}>Grocery advance to return</Text>
+              <Text style={styles.text}>
+                “{advance.name}” was cancelled after its grocery payout. Return
+                the remaining {money(advance.remainingCents)} before the next
+                group can receive its grocery money.
+              </Text>
+              {advance.canSimulateReturn ? (
+                <Button
+                  secondary
+                  disabled={action.busy}
+                  onPress={() =>
+                    perform(() =>
+                      post(
+                        `/orders/${advance.orderId}/demo-return-advance`,
+                        {},
+                      ),
+                    )
+                  }
+                >
+                  {`Demo: return ${money(advance.remainingCents)} advance`}
+                </Button>
+              ) : (
+                <Text style={styles.muted}>
+                  Contact support to verify the return.
+                </Text>
               )}
-              . Contact support; new advances stay blocked until the return is
-              verified.
-            </Text>
-          )}
+            </View>
+          ))}
           <ReceiptLine
             name="Member-funded groceries"
             cost={money(state.organizer.groceryCents)}
@@ -349,17 +370,17 @@ export function PaymentWorkflowPanel({
         v.order.status === "open" && (
           <Button
             secondary
-            disabled={action.busy || !state.viable || !hasOwnShare || state.warnings.length > 0}
+            disabled={action.busy || !state.viable || state.warnings.length > 0}
             onPress={() =>
               perform(() =>
                 post(`/orders/${v.order.id}/demo-payment-approvals`, {
                   agreed: true,
-                  scheduleInOneMinute: true,
+                  closeNow: true,
                 }),
               )
             }
           >
-            Demo: approve sample buyers and schedule closure in one minute
+            Demo: approve sample buyers and close shares now
           </Button>
         )}
       {state && !state.viable && v.order.status === "open" && (
@@ -374,10 +395,6 @@ export function PaymentWorkflowPanel({
             : "Buyers can claim more groceries before shares close."}
         </Text>
       )}
-      {v.isOrganizer && session.user?.demo && state?.provider === "demo" &&
-        v.order.status === "open" && !hasOwnShare && (
-          <Text style={styles.muted}>Choose your own share under My share before scheduling the demo.</Text>
-        )}
       {state?.instructions.map((i) => (
         <Text key={i.id} style={styles.muted}>
           {i.purpose === "takeover" ? "Additional shares" : "Approved purchase"}

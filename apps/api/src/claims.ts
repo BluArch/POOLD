@@ -201,17 +201,10 @@ export function claims(db: Pool) {
         );
       const its = await rows(
         c,
-        `SELECT i.*, COALESCE((SELECT SUM(quantity) FROM share_claims s WHERE s.item_id=i.id),0) AS claimed,
-         COALESCE((SELECT quantity FROM share_claims s WHERE s.item_id=i.id AND s.user_id=?),0) AS mine
+        `SELECT i.*, COALESCE((SELECT SUM(quantity) FROM share_claims s WHERE s.item_id=i.id),0) AS claimed
          FROM order_items i WHERE i.order_id=? AND i.available=TRUE AND i.shortfall_decision<>'skip' ORDER BY name,id`,
-        [o.organizer_id, o.id],
+        [o.id],
       );
-      if (!its.some((i) => i.mine > 0))
-        fail(
-          409,
-          "ORGANIZER_SHARE",
-          "Choose your own share before filling the rest with sample buyers.",
-        );
       const add = new Map<string, Map<string, number>>();
       let turn = 0;
       for (const it of its) {

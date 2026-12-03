@@ -3,32 +3,35 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execute, first, rows } from "../src/db.js";
 import { setup, draft } from "./helpers.js";
-import { runJobs } from "../src/jobs.js";
 
-test("a two-person demo fills every offered pack and funds the shopping step", async () => {
+test("sample buyers can take every share and fund shopping immediately with zero organizer shares", async () => {
   const h = await setup();
   try {
     const id = await h.create(draft({ maxMembers: 2 }));
-    const { maya, jordan } = h.tokens;
+    const { maya } = h.tokens;
     await h.publish(id);
     const fill = () => h.call(`/orders/${id}/demo-buyers`, "POST", {}, maya);
-    assert.equal((await fill()).body.error.code, "ORGANIZER_SHARE");
-    await h.claim(id, maya);
-    await h.claim(id, jordan);
+    const closeNow = () =>
+      h.call(
+        `/orders/${id}/demo-payment-approvals`,
+        "POST",
+        { agreed: true, closeNow: true },
+        maya,
+      );
+    assert.equal((await closeNow()).body.error.code, "NO_BUYERS");
     assert.equal((await fill()).status, 200);
     const detail = (await h.call(`/orders/${id}`, "GET", undefined, maya)).body;
     assert.equal(detail.order.memberCount, 2);
     assert.equal(detail.items[0].remaining, 0);
-    assert.equal(detail.items[0].mine, 1);
+    assert.equal(detail.order.myShares, 0);
     assert.equal((await fill()).body.error.code, "NOTHING_LEFT");
-    const scheduled = await h.call(
-      `/orders/${id}/demo-payment-approvals`,
-      "POST",
-      { agreed: true, scheduleInOneMinute: true },
-      maya,
-    );
-    assert.equal(scheduled.status, 200, JSON.stringify(scheduled.body));
-    await runJobs(h.db, new Date(Date.parse(scheduled.body.deadline) + 1));
+    const closed = await closeNow();
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    assert.ok(Date.parse(closed.body.deadline) <= Date.now());
+    const view = (await h.call(`/orders/${id}`, "GET", undefined, maya)).body;
+    assert.equal(view.order.status, "locked");
+    assert.equal(view.paymentFundingStatus, "funded");
+    assert.equal((await closeNow()).body.error.code, "GROUP_CLOSED");
     const start = await h.call(
       `/orders/${id}/status`,
       "POST",
@@ -70,19 +73,22 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
     assert.equal(oversized.body.error.code, "ORGANIZER_SHARE_BUDGET");
     await h.claim(id, jordan);
     await h.claim(id, h.tokens.maya);
-    const schedule = (auth: string) =>
+    const approveSamples = (
+      auth: string,
+      timing: "closeNow" | "scheduleInOneMinute" = "closeNow",
+    ) =>
       h.call(
         `/orders/${id}/demo-payment-approvals`,
         "POST",
-        { agreed: true, scheduleInOneMinute: true },
+        { agreed: true, [timing]: true },
         auth,
       );
-    assert.equal((await schedule(h.tokens.maya)).status, 403);
+    assert.equal((await approveSamples(h.tokens.maya)).status, 403);
     const timing = () =>
       first(h.db, "SELECT deadline,revision FROM orders WHERE id=?", [id]);
     const original = await timing();
     await h.approve(id, h.tokens.maya);
-    const blocked = await schedule(jordan);
+    const blocked = await approveSamples(jordan);
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.error.code, "UNDERFUNDED_CLAIMS");
     assert.deepEqual(await timing(), original);
@@ -98,11 +104,14 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
       "approved",
     );
     await h.claim(id, h.tokens.maya, 165);
-    assert.equal((await schedule(jordan)).body.error.code, "INCOMPLETE_PACKS");
+    assert.equal(
+      (await approveSamples(jordan)).body.error.code,
+      "INCOMPLETE_PACKS",
+    );
     assert.deepEqual(await timing(), original);
     await h.claim(id, h.tokens.maya, 164);
     const start = Date.now();
-    const response = await schedule(jordan);
+    const response = await approveSamples(jordan, "scheduleInOneMinute");
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const deadline = Date.parse(response.body.deadline);
     assert.ok(deadline >= start + 60000 && deadline <= Date.now() + 60000);
@@ -121,7 +130,10 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
     const view = await h.call(`/orders/${id}`, "GET", undefined, jordan);
     assert.equal(view.body.order.myShares, 1);
     assert.equal(view.body.items[0].remaining, 0);
-    assert.equal((await schedule(jordan)).status, 200);
+    assert.equal(
+      (await approveSamples(jordan, "scheduleInOneMinute")).status,
+      200,
+    );
     const buyers = await approvals();
     assert.deepEqual(
       buyers.map((r) => r.member_id),
@@ -138,7 +150,7 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
         h.db,
         "INSERT INTO payment_profiles(user_id,provider,ready) VALUES('demo-priya','demo',FALSE) ON DUPLICATE KEY UPDATE ready=FALSE",
       );
-      const declined = await schedule(jordan);
+      const declined = await approveSamples(jordan);
       assert.equal(declined.body.error.code, "CARD_REQUIRED");
       assert.deepEqual(await timing(), scheduled);
       assert.deepEqual(await approvals(), buyers);
@@ -157,7 +169,7 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
     }
 
     process.env.PAYMENTS_PROVIDER = "stripe_test";
-    assert.equal((await schedule(jordan)).status, 409);
+    assert.equal((await approveSamples(jordan)).status, 409);
     process.env.PAYMENTS_PROVIDER = "demo";
     await execute(
       h.db,
@@ -169,7 +181,7 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
       "INSERT INTO memberships(order_id,user_id) VALUES(?,?)",
       [id, ordinaryBuyer],
     );
-    assert.equal((await schedule(jordan)).status, 403);
+    assert.equal((await approveSamples(jordan)).status, 403);
     assert.deepEqual(await timing(), scheduled);
     assert.deepEqual(await approvals(), buyers);
   } finally {

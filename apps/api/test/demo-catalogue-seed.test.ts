@@ -205,7 +205,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       WHERE i.order_id=?`,
       [groupId],
     );
-    assert.deepEqual(claims.map((claim) => claim.user_id), ["demo-jordan"]);
+    assert.deepEqual(claims, []);
   } finally {
     try {
       if (migrated) {
