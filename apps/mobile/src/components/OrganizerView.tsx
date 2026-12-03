@@ -91,12 +91,7 @@ export function OrganizerView({
   if (o.status === "draft") return <DraftReview view={v} refresh={refresh} />;
   if (v.deadlineCancellationReason)
     return (
-      <Collapsible
-        title="Repeat with new shares"
-        summary="Copy this list into a new draft"
-      >
-        <RepeatOrder orderId={o.id} />
-      </Collapsible>
+      <RepeatGroup orderId={o.id} title="Repeat with new shares" />
     );
   if (o.status === "cancelled")
     return (
@@ -106,7 +101,7 @@ export function OrganizerView({
           <Text style={styles.muted}>Members were notified.</Text>
         </View>
         <PaymentWorkflowPanel view={v} refresh={refresh} />
-        <MoreOptions view={v} refresh={refresh} />
+        <RepeatGroup orderId={o.id} />
       </>
     );
 
@@ -138,7 +133,16 @@ export function OrganizerView({
       ) : (
         <HandOutStep view={v} refresh={refresh} readOnly={readOnly} />
       )}
-      <MoreOptions view={v} refresh={refresh} />
+      {o.status !== "completed" && (
+        <Advance
+          view={v}
+          to="cancelled"
+          label="Cancel group"
+          warning="This ends the group for everyone."
+          refresh={refresh}
+        />
+      )}
+      <RepeatGroup orderId={o.id} />
     </>
   );
 }
@@ -265,6 +269,7 @@ function Advance({
           <Text style={styles.muted}>{warning}</Text>
           <ErrorText message={a.error} />
           <Button
+            danger={to === "cancelled"}
             disabled={a.busy}
             onPress={() =>
               void a.run(async () => {
@@ -281,7 +286,12 @@ function Advance({
           </Button>
         </View>
       ) : (
-        <Button disabled={disabled} onPress={() => setConfirm(true)}>
+        <Button
+          secondary={to === "cancelled"}
+          danger={to === "cancelled"}
+          disabled={disabled}
+          onPress={() => setConfirm(true)}
+        >
           {label}
         </Button>
       )}
@@ -409,7 +419,7 @@ function CollectStep({
         <Advance
           view={v}
           to="locked"
-          label="Close shares"
+          label="Lock share selections"
           warning="Members can’t change their shares after this. Only current approved baskets are charged at the scheduled deadline. Grocery funds must be accessible before shopping."
           refresh={refresh}
           disabled={!myShare || Date.parse(o.deadline) > Date.now()}
@@ -763,15 +773,10 @@ function ShopStep({
                 : pending > 0
                   ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
                   : needed.length === 0
-                    ? "Nothing to buy. You can cancel under More options."
+                    ? "Nothing to buy. Select Cancel group to end this run."
                     : undefined
           }
         />
-      )}
-      {!readOnly && o.status === "locked" && v.paymentFundingStatus === "approval_needed" && shortfall > 0 && (
-        <Collapsible title="Repeat with new shares" summary="Copy this list into a new draft">
-          <RepeatOrder orderId={o.id} />
-        </Collapsible>
       )}
       {!readOnly && shopping && (
         <>
@@ -1475,32 +1480,17 @@ function DraftReview({
   );
 }
 
-/* ---------- Less common actions ---------- */
-function MoreOptions({
-  view: v,
-  refresh,
+/* ---------- Repeat an existing group ---------- */
+function RepeatGroup({
+  orderId,
+  title = "Repeat as a new draft",
 }: {
-  view: OrderView;
-  refresh: () => Promise<void>;
+  orderId: string;
+  title?: string;
 }) {
-  const o = v.order,
-    [repeat, setRepeat] = useState(false);
-  const ended = ["completed", "cancelled"].includes(o.status);
   return (
-    <Collapsible title="More options" summary="Repeat or cancel">
-      <Button secondary onPress={() => setRepeat(!repeat)}>
-        {repeat ? "Close repeat setup" : "Repeat as a new draft"}
-      </Button>
-      {repeat && <RepeatOrder orderId={o.id} />}
-      {!ended && (
-        <Advance
-          view={v}
-          to="cancelled"
-          label="Cancel group"
-          warning="This ends the group for everyone."
-          refresh={refresh}
-        />
-      )}
+    <Collapsible title={title} summary="Copy this list and choose new dates">
+      <RepeatOrder orderId={orderId} />
     </Collapsible>
   );
 }
