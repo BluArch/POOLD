@@ -84,7 +84,7 @@ export async function setup(hostedCatalogueUrl?: string) {
     const r = await call(`/orders/${id}/publish`, "POST", {}, auth);
     assert.equal(r.status, 200, JSON.stringify(r.body));
   };
-  /** Claim shares of the first item (organizers must claim before closing). */
+  /** Claim shares of the first item. */
   const claim = async (id: string, auth: string, quantity = 1) => {
     const v = (await call(`/orders/${id}`, "GET", undefined, auth)).body;
     const r = await call(

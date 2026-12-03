@@ -4,22 +4,13 @@ import { randomUUID } from "node:crypto";
 import { execute, first, rows } from "../src/db.js";
 import { setup, draft } from "./helpers.js";
 
-test("a two-person demo closes shares and funds shopping in the same request", async () => {
+test("sample buyers can take every share and fund shopping immediately with zero organizer shares", async () => {
   const h = await setup();
   try {
     const id = await h.create(draft({ maxMembers: 2 }));
-    const { maya, jordan } = h.tokens;
+    const { maya } = h.tokens;
     await h.publish(id);
     const fill = () => h.call(`/orders/${id}/demo-buyers`, "POST", {}, maya);
-    assert.equal((await fill()).body.error.code, "ORGANIZER_SHARE");
-    await h.claim(id, maya);
-    await h.claim(id, jordan);
-    assert.equal((await fill()).status, 200);
-    const detail = (await h.call(`/orders/${id}`, "GET", undefined, maya)).body;
-    assert.equal(detail.order.memberCount, 2);
-    assert.equal(detail.items[0].remaining, 0);
-    assert.equal(detail.items[0].mine, 1);
-    assert.equal((await fill()).body.error.code, "NOTHING_LEFT");
     const closeNow = () =>
       h.call(
         `/orders/${id}/demo-payment-approvals`,
@@ -27,6 +18,13 @@ test("a two-person demo closes shares and funds shopping in the same request", a
         { agreed: true, closeNow: true },
         maya,
       );
+    assert.equal((await closeNow()).body.error.code, "NO_BUYERS");
+    assert.equal((await fill()).status, 200);
+    const detail = (await h.call(`/orders/${id}`, "GET", undefined, maya)).body;
+    assert.equal(detail.order.memberCount, 2);
+    assert.equal(detail.items[0].remaining, 0);
+    assert.equal(detail.order.myShares, 0);
+    assert.equal((await fill()).body.error.code, "NOTHING_LEFT");
     const closed = await closeNow();
     assert.equal(closed.status, 200, JSON.stringify(closed.body));
     assert.ok(Date.parse(closed.body.deadline) <= Date.now());

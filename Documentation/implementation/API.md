@@ -31,11 +31,12 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 | GET | `/orders/:id` | `OrderView`; optional `?invite=...`; private draft is organizer-only |
 | PUT | `/orders/:id` | Complete `OrderInput`; organizer draft edits only |
 | DELETE | `/orders/:id` | Organizer permanently deletes their unpublished draft and its items |
-| POST | `/orders/:id/publish` | Requires a future deadline, valid items and enough buyer groceries to cover the reward and payment fees. The whole-dollar target allows one card per buyer slot and reserves the cheapest share for the organizer. A shortfall returns 409 `UNDERFUNDED_DRAFT` with the additional grocery value required. |
+| POST | `/orders/:id/publish` | Requires a future deadline, valid items and enough buyer groceries to cover the reward and payment fees. All listed shares count toward the whole-dollar planning target, which allows one card per buyer slot. A shortfall returns 409 `UNDERFUNDED_DRAFT` with the additional grocery value required. |
 | POST | `/orders/:id/invite` | `{email}`; in-app invitation for existing user, email link for new user |
 | PUT | `/orders/:id/claims` | Replaces the member’s selection using `{revision,attending,claims:[{itemId,quantity}]}`. Accepts an invite query for a first private claim. A larger organizer selection that leaves a qualifying list below its buyer target returns 409 `ORGANIZER_SHARE_BUDGET`. |
-| POST | `/orders/:id/demo-buyers` | After the demo organizer claims a share, sample buyers fill the remaining shares across all available packs within the group's membership limit. |
-| POST | `/orders/:id/demo-payment-approvals` | `closeNow: true` checks the organizer's share, buyer funding and pack coverage, records approvals from sample buyers, closes shares and processes simulated payments in the same request. Older clients can still use `scheduleInOneMinute: true` to schedule closure. |
+| POST | `/orders/:id/demo-buyers` | Sample buyers fill the remaining shares across all available packs within the group's membership limit. The organizer can optionally select personal shares beforehand. |
+| POST | `/orders/:id/demo-payment-approvals` | `closeNow: true` checks buyer funding and pack coverage, records approvals from sample buyers, closes shares and processes simulated payments in the same request. Older clients can still use `scheduleInOneMinute: true` to schedule closure. |
+| POST | `/orders/:id/demo-return-advance` | The demo organizer can return the outstanding simulated grocery advance for their cancelled group. Repeated requests record one return. Funding then resumes for eligible groups with current buyer approvals. |
 | PATCH | `/orders/:id/items/:itemId` | Organizer `{priceCents?,available?,bought?,shortfallDecision?}` |
 | POST | `/orders/:id/status` | Organizer `{status}`; lock/shop/ready/complete/cancel |
 | POST | `/orders/:id/pack` | Organizer `{userId,packed}` |

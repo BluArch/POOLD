@@ -811,7 +811,13 @@ test("canceling after grocery bank payout records the advance and never spends o
     assert.equal(recovery.amount_cents, 40000);
     assert.equal(recovery.status, "due");
     const nextRun = await group(h);
-    await h.closeFunding(nextRun);
+    const close = await h.call(
+      `/orders/${nextRun}/demo-payment-approvals`,
+      "POST",
+      { agreed: true, closeNow: true },
+      h.tokens.maya,
+    );
+    assert.equal(close.status, 200, JSON.stringify(close.body));
     assert.equal(
       (
         await first(
@@ -831,6 +837,74 @@ test("canceling after grocery bank payout records the advance and never spends o
         )
       ).length,
       0,
+    );
+    const nextStatus = async (token = h.tokens.maya) =>
+      (
+        await h.call(
+          `/orders/${nextRun}/payment-status`,
+          "GET",
+          undefined,
+          token,
+        )
+      ).body;
+    assert.deepEqual((await nextStatus()).organizer.outstandingAdvances, [
+      {
+        orderId: oid,
+        name: "Test pantry run",
+        remainingCents: 40000,
+        canSimulateReturn: true,
+      },
+    ]);
+    assert.equal((await nextStatus(h.tokens.jordan)).organizer, null);
+    const returnAdvance = (token = h.tokens.maya) =>
+      h.call(`/orders/${oid}/demo-return-advance`, "POST", {}, token);
+    assert.equal((await returnAdvance(h.tokens.jordan)).status, 403);
+    await execute(
+      h.db,
+      "UPDATE funding_batches SET provider='stripe_test' WHERE order_id=?",
+      [oid],
+    );
+    assert.equal(
+      (await nextStatus()).organizer.outstandingAdvances[0].canSimulateReturn,
+      false,
+    );
+    assert.equal((await returnAdvance()).status, 403);
+    await execute(
+      h.db,
+      "UPDATE funding_batches SET provider='demo' WHERE order_id=?",
+      [oid],
+    );
+    assert.equal((await returnAdvance()).status, 200);
+    assert.equal((await returnAdvance()).status, 200);
+    const funded = await nextStatus();
+    assert.deepEqual(funded.organizer.outstandingAdvances, []);
+    assert.equal(
+      (
+        await rows(h.db, "SELECT id FROM journal_entries WHERE event_key=?", [
+          `demo-advance-return:${oid}`,
+        ])
+      ).length,
+      1,
+    );
+    assert.equal(funded.status, "funded");
+    assert.deepEqual(
+      await first(
+        h.db,
+        "SELECT recovered_cents,status FROM funding_advance_recoveries WHERE order_id=?",
+        [oid],
+      ),
+      { recovered_cents: 40000, status: "recovered" },
+    );
+    assert.equal(
+      (
+        await h.call(
+          `/orders/${nextRun}/status`,
+          "POST",
+          { status: "shopping" },
+          h.tokens.maya,
+        )
+      ).status,
+      200,
     );
     assert.equal(
       (

@@ -29,21 +29,19 @@ test("fixed 15% goods markup then 5% service fee funds two payouts and one compl
   assert.ok(!("operatingCents" in PILOT_POLICY));
   assert.ok(!("monthlyAccountCents" in PILOT_POLICY));
 });
-test("draft funding reserves an organizer share and updates as items and packs change", () => {
+test("draft funding counts every available share and updates as items and packs change", () => {
   const empty = draftFunding([], 6);
   assert.equal(empty.additionalCents, empty.targetCents);
   const eggs = { priceCents: 1001, sharesPerPack: 5, packCount: 1 };
   const one = draftFunding([eggs], 6);
-  assert.equal(one.organizerShareCents, 201);
-  assert.equal(one.buyerGroceriesCents, 800);
-  assert.equal(one.additionalCents, empty.targetCents - 800);
+  assert.equal(one.buyerGroceriesCents, 1001);
+  assert.equal(one.additionalCents, empty.targetCents - 1001);
   const two = draftFunding([{ ...eggs, packCount: 2 }], 6);
   assert.equal(two.additionalCents, one.additionalCents - 1001);
   const rice = { priceCents: 400, sharesPerPack: 4, packCount: 2 };
   const both = draftFunding([eggs, rice], 6);
-  assert.equal(both.organizerShareCents, 100);
-  assert.equal(both.buyerGroceriesCents, 1701);
-  assert.equal(both.additionalCents, empty.targetCents - 1701);
+  assert.equal(both.buyerGroceriesCents, 1801);
+  assert.equal(both.additionalCents, empty.targetCents - 1801);
   assert.equal(
     draftFunding([{ ...eggs, packCount: 45 }], 6).additionalCents,
     0,
@@ -64,6 +62,9 @@ test("organizer selections preserve buyer capacity and allow an older oversized 
   assert.equal(blocked.buyerCents, 33000);
   assert.equal(blocked.additionalCents, 600);
   assert.equal(blocked.blocked, true);
+  const released = organizerClaimFunding([{ ...list[0], selected: 0 }], 6);
+  assert.equal(released.buyerCents, 40000);
+  assert.equal(released.blocked, false);
   assert.equal(
     organizerClaimFunding([{ ...list[0], selected: 6 }], 6).blocked,
     false,

@@ -256,7 +256,6 @@ export async function prepareClose(
   db: DB,
   o: any,
   now = new Date(),
-  missingOrganizerShare = false,
 ) {
   if (new Date(o.deadline) > now)
     fail(
@@ -300,11 +299,7 @@ export async function prepareClose(
       ? frozen
       : await basketSnapshot(db, o.id);
   const pricing = snap.pricing;
-  const cancellationReason =
-    buyerFundingProblem(pricing) ??
-    (missingOrganizerShare
-      ? "The organizer didn’t claim a share by the deadline. Nobody was charged."
-      : undefined);
+  const cancellationReason = buyerFundingProblem(pricing);
   async function saveBatch(
     status: "cancelled" | "approval_needed" | "charging",
     provider: string,
@@ -901,7 +896,7 @@ export async function cancelFunding(db: DB, o: any, reason: string) {
       db,
       o.organizer_id,
       o.id,
-      "This canceled run has grocery money already paid to your bank. Return the unused advance through support; new advances stay blocked until the return is verified.",
+      "This group was cancelled after its grocery payout. Open Group funding for instructions to return the unused advance before funding your next group.",
       `advance-recovery:${o.id}`,
     );
   }

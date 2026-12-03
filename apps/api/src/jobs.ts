@@ -5,7 +5,7 @@ import { notifyMembers } from "./notifications.js";
 import { settleAll, releaseRemaining } from "./payments.js";
 import { prepareClose } from "./payments/engine.js";
 import { basketSnapshot } from "./payments/baskets.js";
-import { markNoShow, GRACE_MS, closeProblem } from "./fulfillment.js";
+import { markNoShow, GRACE_MS } from "./fulfillment.js";
 export async function runJobs(db: Pool, now = new Date()) {
   const candidates = await rows(
     db,
@@ -97,8 +97,7 @@ export async function runJobs(db: Pool, now = new Date()) {
       }
       if (o.status === "open" && deadline <= time) {
         // Freeze the scheduled purchase; only current approvals can create charges.
-        const problem = await closeProblem(c, o, { needBuyers: false });
-        const outcome = await prepareClose(c, o, now, !!problem);
+        const outcome = await prepareClose(c, o, now);
         if (outcome === "cancelled") {
           events++;
           return;

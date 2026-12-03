@@ -25,8 +25,8 @@ const TIPS: {
   },
   {
     icon: "person-add-outline",
-    title: "Add your own share",
-    text: "You have to buy for yourself too. You pay for it at the store.",
+    title: "Choose personal shares (optional)",
+    text: "If you want groceries for yourself, claim your shares and pay for them at the store.",
   },
   {
     icon: "lock-closed-outline",

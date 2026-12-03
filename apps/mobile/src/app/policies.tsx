@@ -21,8 +21,8 @@ const SECTIONS: Section[] = [
     icon: "storefront-outline",
     title: "Who organizes",
     points: [
-      "Organizers split a trip they’re making anyway. They must take at least one share themselves.",
-      "Organizers pay for their own share at the store, so they don’t pay anything in the app.",
+      "You can organize a group even if you don’t need groceries for yourself.",
+      "If you claim personal shares, you pay for them at the store.",
       "If nobody else joins by the deadline, the group is cancelled automatically. Nothing is charged.",
     ],
   },

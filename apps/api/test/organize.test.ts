@@ -88,10 +88,10 @@ test("Phase B: drafts, validation, publish and private invite privacy", async ()
 test("an underfunded draft can be saved and edited, and publishes at the funding target", async () => {
   const h = await setup();
   try {
-    const input = draft({ kind: "quick", visibility: "private", maxMembers: 2 });
+    const input = draft({ kind: "quick", maxMembers: 2 });
     const { targetCents } = draftFunding([], input.maxMembers);
     Object.assign(input.items[0], {
-      packCount: 2,
+      packCount: 1,
       sharesPerPack: 1,
       priceCents: targetCents - 1,
     });
@@ -108,6 +108,12 @@ test("an underfunded draft can be saved and edited, and publishes at the funding
     assert.equal((await h.call(path, "PUT", input, h.tokens.maya)).status, 200);
     await h.publish(id);
     assert.equal(await status(), "open");
+    await h.claim(id, h.tokens.jordan);
+    await h.closeFunding(id);
+    const closed = (await h.call(path, "GET", undefined, h.tokens.maya)).body;
+    assert.equal(closed.order.myShares, 0);
+    assert.equal(closed.order.status, "locked");
+    assert.equal(closed.paymentFundingStatus, "funded");
   } finally {
     await h.close();
   }

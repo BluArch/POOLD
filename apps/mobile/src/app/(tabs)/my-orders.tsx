@@ -72,7 +72,7 @@ export default function MyOrders() {
             Organized by you
           </Text>
           <Text style={[type.mono, { marginBottom: 10 }]}>
-            Groups you run. Open one to add your own shares.
+            Open a group to manage it or choose shares for yourself.
           </Text>
           {ownList.map((o) => (
             <OrderRow key={o.id} order={o} showStatus byYou />

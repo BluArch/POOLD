@@ -1047,6 +1047,12 @@ export interface PaymentWorkflow {
     status: string;
   }[];
   organizer: null | {
+    outstandingAdvances?: {
+      orderId: string;
+      name: string;
+      canSimulateReturn: boolean;
+      remainingCents: number;
+    }[];
     advanceRecovery?: null | {
       amount_cents: number;
       recovered_cents: number;

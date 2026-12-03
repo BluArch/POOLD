@@ -26,8 +26,10 @@ test("Phase D: lock, resolve shortfall, shop, pack, collect once, complete and r
       call(`/orders/${id}/items/${iid}`, "PATCH", body, auth);
     assert.equal((await status("shopping")).status, 409);
     assert.equal((await status("locked", t.jordan)).status, 403);
-    // The organizer has to be buying too.
-    assert.equal((await status("locked")).body.error.code, "ORGANIZER_SHARE");
+    assert.equal(
+      (await status("locked")).body.error.code,
+      "BEFORE_APPROVED_CUTOFF",
+    );
     await h.claim(id, t.maya);
     // Nothing is charged before shares close.
     assert.equal((await view(t.jordan)).mine.paidCents, 0);
@@ -302,11 +304,11 @@ test("Phase D: unavailable items and changed prices invalidate estimates and not
     assert.equal(unavailable.myEstimateCents, 0);
     assert.equal(unavailable.myClaims[0].quantity, 1);
     assert.equal(unavailable.myClaims[0].available, false);
-    // With every share unavailable there's nothing to split.
+    // Item availability cannot move the scheduled deadline forward.
     assert.equal(
       (await call(`/orders/${id}/status`, "POST", { status: "locked" }, t.maya))
         .body.error.code,
-      "ORGANIZER_SHARE",
+      "BEFORE_APPROVED_CUTOFF",
     );
     assert.equal(
       (

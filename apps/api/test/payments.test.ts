@@ -3,17 +3,16 @@ import assert from "node:assert/strict";
 import { setup } from "./helpers.js";
 import { execute } from "../src/db.js";
 
-test("organizer rules: own share, scheduled cutoff and card before joining", async () => {
+test("the scheduled cutoff applies with or without personal shares and buyers need a card to join", async () => {
   const h = await setup();
   const { call, tokens: t } = h;
   try {
     const id = await h.create();
     await h.publish(id);
-    // The organizer has to take a share before closing.
     assert.equal(
       (await call(`/orders/${id}/status`, "POST", { status: "locked" }, t.maya))
         .body.error.code,
-      "ORGANIZER_SHARE",
+      "BEFORE_APPROVED_CUTOFF",
     );
     // A saved schedule cannot be moved earlier by a close action.
     const solo = await h.create();
