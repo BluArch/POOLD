@@ -7,6 +7,8 @@ import {
   type OrderView,
   type StoreLocation,
   PICKUP_PLACES,
+  money,
+  plural,
 } from "@poold/contracts";
 import { api, post } from "../../api";
 import { draftFunding } from "@poold/contracts/funding";
@@ -22,7 +24,7 @@ import {
   ScreenFooter,
   Loading,
 } from "../../components/ui";
-import { QuantityStepper } from "../../components/Sections";
+import { Collapsible, QuantityStepper } from "../../components/Sections";
 import { DateTimeField, Select, roundUp } from "../../components/Pickers";
 import {
   ItemEditor,
@@ -65,7 +67,8 @@ function DraftForm({ id }: { id?: string }) {
     [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
       PICKUP_PLACES[0],
     ),
-    [items, setItems] = useState<ItemDraft[]>([emptyDraft()]);
+    [items, setItems] = useState(() => [{ ...emptyDraft(), key: 0 }]),
+    [editingItem, setEditingItem] = useState<number | null>(id ? null : 0);
 
   const load = () =>
     a.run(async () => {
@@ -87,12 +90,7 @@ function DraftForm({ id }: { id?: string }) {
           o.pickupLat !== null ? { lat: o.pickupLat, lng: o.pickupLng! } : null,
         );
         setItems(
-          v.items.map((i) =>
-            draftFromItem({
-              ...i,
-              referenceShareCents: i.referenceShareCents,
-            }),
-          ),
+          v.items.map((item, key) => ({ ...draftFromItem(item), key })),
         );
         setLoaded(true);
       }
@@ -156,15 +154,29 @@ function DraftForm({ id }: { id?: string }) {
     if (end <= d) setEnd(new Date(d.getTime() + 2 * HOUR));
   };
 
-  const update = (n: number, d: ItemDraft) =>
-    setItems(items.map((v, i) => (i === n ? d : v)));
+  const nextItemKey = (items.at(-1)?.key ?? -1) + 1;
+  const addItem = () => {
+    setItems([...items, { ...emptyDraft(), key: nextItemKey }]);
+    setEditingItem(nextItemKey);
+  };
+  const removeItem = (key: number) => {
+    const remaining = items.filter((item) => item.key !== key);
+    setItems(
+      remaining.length ? remaining : [{ ...emptyDraft(), key: nextItemKey }],
+    );
+    setEditingItem(remaining.length ? null : nextItemKey);
+  };
+  const update = (key: number, draft: ItemDraft) =>
+    setItems((current) =>
+      current.map((item) => (item.key === key ? { ...draft, key } : item)),
+    );
   const resetCatalogueItems = () =>
     setItems((current) =>
       current.map((item) =>
         item.offerId ||
         item.catalogKey ||
         item.priceSource === "online-reference"
-          ? emptyDraft()
+          ? { ...emptyDraft(), key: item.key }
           : item,
       ),
     );
@@ -185,7 +197,11 @@ function DraftForm({ id }: { id?: string }) {
         throw new Error(
           "Costco - Langford Warehouse is not available. Check your connection and try again.",
         );
-      if (problems.length) throw new Error(problems.join(" "));
+      if (problems.length) {
+        const firstInvalid = itemProblems.findIndex((messages) => messages.length > 0);
+        setEditingItem(items[firstInvalid].key);
+        throw new Error(problems.join(" "));
+      }
       const b: OrderInput = {
         name,
         store,
@@ -375,38 +391,34 @@ function DraftForm({ id }: { id?: string }) {
         <Text style={styles.muted}>We work out the shares and price.</Text>
       </View>
       {items.map((d, n) => (
-        <View key={n} style={[styles.card, { gap: 12 }]}>
+        <Collapsible
+          key={d.key}
+          title={d.name.trim() || `Item ${n + 1}`}
+          summary={
+            d.outOfStock
+              ? "Out of stock at this branch"
+              : itemProblems[n][0] ??
+                `${plural(d.packCount, "pack")} · ${money(d.priceCents)} per pack`
+          }
+          open={editingItem === d.key}
+          onToggle={(open) => setEditingItem(open ? d.key : null)}
+        >
           <ItemEditor
-            title={items.length > 1 ? `Item ${n + 1}` : "Item"}
             value={d}
-            onChange={(next) => update(n, next)}
-            onRemove={() =>
-              setItems(
-                items.length > 1
-                  ? items.filter((_, i) => n !== i)
-                  : [emptyDraft()],
-              )
-            }
+            onChange={(next) => update(d.key, next)}
+            onRemove={() => removeItem(d.key)}
             retailerId={retailerId}
             locationId={locationId}
           />
           {items.length > 1 && (
-            <Button
-              secondary
-              danger
-              onPress={() => setItems(items.filter((_, i) => n !== i))}
-            >
+            <Button secondary danger onPress={() => removeItem(d.key)}>
               Remove this item
             </Button>
           )}
-        </View>
+        </Collapsible>
       ))}
       {items.length < 30 && (
-        <Button
-          secondary
-          icon="add"
-          onPress={() => setItems([...items, emptyDraft()])}
-        >
+        <Button secondary icon="add" onPress={addItem}>
           Add another item
         </Button>
       )}

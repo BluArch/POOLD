@@ -39,6 +39,7 @@ export function Collapsible({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
+        aria-expanded={open}
         accessibilityLabel={`${title}${summary ? `, ${summary}` : ""}`}
         onPress={toggle}
         style={({ pressed }) => ({

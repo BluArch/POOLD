@@ -15,7 +15,7 @@ import {
   money,
 } from "@poold/contracts";
 import { Field, CurrencyField, Choice, Button, styles } from "./ui";
-import { Collapsible, QuantityStepper } from "./Sections";
+import { QuantityStepper } from "./Sections";
 import { ItemIcon } from "./ItemIcon";
 import { Select } from "./Pickers";
 import { api } from "../api";
@@ -245,7 +245,7 @@ export function ItemEditor({
   onChange: (d: ItemDraft) => void;
   /** Removes this item from the group; shown on the out-of-stock warning. */
   onRemove?: () => void;
-  title: string;
+  title?: string;
   initialSearch?: string;
   retailerId?: string | null;
   locationId?: string | null;
@@ -334,7 +334,7 @@ export function ItemEditor({
       : [];
     return (
       <View style={{ gap: 10 }}>
-        <Text style={styles.h3}>{title}</Text>
+        {!!title && <Text style={styles.h3}>{title}</Text>}
         <Field
           label="Search items"
           value={search}
@@ -514,7 +514,9 @@ export function ItemEditor({
             </View>
           )}
         </View>
-        <Text style={[styles.h3, { flex: 1 }]}>{d.name || title}</Text>
+        {!!title && (
+          <Text style={[styles.h3, { flex: 1 }]}>{d.name || title}</Text>
+        )}
         <Pressable
           accessibilityRole="button"
           onPress={() => onChange(emptyDraft())}
@@ -564,7 +566,6 @@ export function ItemEditor({
 
       {fromCatalog ? (
         <View style={styles.note}>
-          <Text style={styles.h3}>{d.name}</Text>
           <Text style={styles.text}>
             One pack: {plural(d.packUnits!, d.unit)}
             {d.unitDetail ? ` (${d.unitDetail})` : ""} · {money(d.priceCents)}
@@ -689,36 +690,7 @@ export function ItemEditor({
         />
       </View>
 
-      {/* Editing the price unlinks the offer, which would keep an out-of-stock item. */}
-      {d.outOfStock ? null : fromCatalog ? (
-        <Collapsible
-          title="Price or notes changed?"
-          summary="Only if the store price is different"
-        >
-          <CurrencyField
-            label="Price for one pack (CAD)"
-            valueCents={d.priceCents || null}
-            onChangeCents={(c) =>
-              set({
-                priceCents: c ?? 0,
-                ...(d.offerId || d.priceSource !== "legacy"
-                  ? {
-                      offerId: null,
-                      offerRevision: null,
-                      observedAt: null,
-                      priceSource: "manual",
-                    }
-                  : {}),
-              })
-            }
-          />
-          <Field
-            label="Storage advice for members"
-            value={d.storage}
-            onChangeText={(storage) => set({ storage })}
-          />
-        </Collapsible>
-      ) : (
+      {!fromCatalog && !d.outOfStock && (
         <Field
           label="Storage advice for members (optional)"
           value={d.storage}
