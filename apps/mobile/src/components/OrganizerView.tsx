@@ -1,4 +1,4 @@
-import { PaymentWorkflowPanel } from "./PaymentWorkflow";
+import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
 import React, { useEffect, useState } from "react";
 import { View, Text, Share, Pressable, Image } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -682,6 +682,7 @@ function ShopStep({
     (i) => i.shortfall > 0 && i.shortfallDecision === "pending",
   ).length;
   const shopping = o.status === "shopping";
+  const shortfall = v.payouts?.fundingShortfallCents ?? 0;
 
   return (
     <>
@@ -743,13 +744,15 @@ function ShopStep({
             v.paymentFundingStatus !== "funded"
           }
           blocker={
-            v.paymentFundingStatus !== "funded"
-              ? "Complete payment recovery and wait for the full grocery payout before shopping."
-              : pending > 0
-                ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
-                : needed.length === 0
-                  ? "Nothing to buy. You can cancel under More options."
-                  : undefined
+            v.paymentFundingStatus === "approval_needed" && shortfall > 0
+              ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs. Under More options, repeat the group as a new draft and have buyers claim a larger grocery basket.`
+              : v.paymentFundingStatus !== "funded"
+                ? "Check Group funding for the next step. Shopping opens once the grocery payout is confirmed."
+                : pending > 0
+                  ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
+                  : needed.length === 0
+                    ? "Nothing to buy. You can cancel under More options."
+                    : undefined
           }
         />
       )}
@@ -1273,15 +1276,16 @@ function MoneyCard({ view: v }: { view: OrderView }) {
             {open
               ? "Buyers’ shares"
               : locked
-                ? "Collecting approved payments"
+                ? fundingStatusLabel(
+                    v.paymentFundingStatus,
+                    (p?.fundingShortfallCents ?? 0) > 0,
+                  )
                 : "Money collected"}
           </Text>
           <Text style={type.mono}>
             {open
               ? "Nothing is charged while shares are open"
-              : locked
-                ? "Shopping waits for the complete grocery payout"
-                : "Grocery and reward funding are tracked separately"}
+              : "Grocery and reward funding are tracked separately"}
           </Text>
         </View>
         <Text style={styles.h3}>

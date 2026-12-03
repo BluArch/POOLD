@@ -130,6 +130,7 @@ export async function payoutSummary(db: DB, o: any): Promise<PayoutSummary> {
       .filter((p) => p.status === "paid")
       .reduce((n, p) => n + p.amount_cents, 0),
     grocery = b?.grocery_cents ?? q.snapshot.pricing?.budgetCents ?? 0;
+  const pricing = b ? json(b.snapshot).pricing : q.snapshot.pricing;
   return {
     authorizedCents: 0,
     collectedCents: Number(collected.n),
@@ -137,9 +138,8 @@ export async function payoutSummary(db: DB, o: any): Promise<PayoutSummary> {
     heldCents: Math.max(0, Number(collected.n) - released),
     groceryCents: grocery,
     rewardCents: b?.reward_cents ?? rewardFor(grocery),
-    rewardMinimumCents: frozenRewardMinimum(
-      b ? json(b.snapshot).pricing : null,
-    ),
+    rewardMinimumCents: frozenRewardMinimum(pricing),
+    fundingShortfallCents: Math.max(0, -(pricing?.remainderCents ?? 0)),
     releases: list
       .filter((p) => p.status === "paid")
       .map((p) => ({

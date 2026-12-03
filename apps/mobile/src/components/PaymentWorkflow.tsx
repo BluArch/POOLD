@@ -29,6 +29,11 @@ const LABELS: Record<string, string> = {
   cancelled: "Run canceled — refunds confirmed",
   needs_attention: "Payment needs support review",
 };
+export function fundingStatusLabel(status?: string, underfunded = false) {
+  if (status === "approval_needed" && underfunded)
+    return "Buyer purchases don’t cover the group costs";
+  return LABELS[status ?? ""] ?? "Checking payment status…";
+}
 export function PaymentWorkflowPanel({
   view: v,
   refresh,
@@ -44,6 +49,7 @@ export function PaymentWorkflowPanel({
   const session = useSession();
   const state = resource.data,
     q = state?.quote;
+  const shortfall = v.payouts?.fundingShortfallCents ?? 0;
   useEffect(() => {
     setAgreed(false);
     void resource.refresh();
@@ -77,7 +83,10 @@ export function PaymentWorkflowPanel({
           : "Demo simulation — no money moves"}
       </Text>
       <Text accessibilityLiveRegion="polite" style={styles.label}>
-        {LABELS[state?.status ?? ""] ?? "Loading payment status…"}
+        {fundingStatusLabel(
+          state?.status,
+          v.order.status === "locked" && state?.viable === false,
+        )}
       </Text>
       {q && !v.isOrganizer && (
         <>
@@ -351,9 +360,10 @@ export function PaymentWorkflowPanel({
         )}
       {state && !state.viable && v.order.status === "open" && (
         <Text style={styles.muted}>
-          The current member grocery budget does not yet cover the completion
-          reward and payment costs. Add funded purchases before closure; prices
-          will not be increased.
+          {shortfall > 0
+            ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
+            : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
+          Buyers can claim more groceries before shares close.
         </Text>
       )}
       {state?.instructions.map((i) => (

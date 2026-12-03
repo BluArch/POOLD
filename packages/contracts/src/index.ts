@@ -425,6 +425,8 @@ export interface OrderView {
   canRate: boolean;
 }
 export interface PayoutSummary {
+  /** Amount missing after markup and service fees are applied to reward and payment costs. */
+  fundingShortfallCents?: number;
   /** Minimum promised by this run's frozen reward policy. */
   rewardMinimumCents?: number;
   /** Held on buyers' cards, not charged yet. */

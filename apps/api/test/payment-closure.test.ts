@@ -14,6 +14,52 @@ async function group(h: Awaited<ReturnType<typeof setup>>) {
   await h.claim(oid, h.tokens.alex, 2);
   return oid;
 }
+test("an approved basket that cannot fund the run reports the shortfall at closure", async () => {
+  const h = await setup();
+  try {
+    const input = draft();
+    input.items[0].priceCents = 2332;
+    input.items[0].sharesPerPack = 2;
+    const { jordan, maya } = h.tokens;
+    const id = await h.create(input, jordan);
+    await h.publish(id, jordan);
+    await h.claim(id, jordan);
+    await h.claim(id, maya);
+    await h.approve(id, maya);
+    await runJobs(h.db, new Date(Date.parse(input.deadline) + 1));
+
+    const { body: view } = await h.call(
+      `/orders/${id}`,
+      "GET",
+      undefined,
+      jordan,
+    );
+    assert.equal(view.order.status, "locked");
+    assert.equal(view.paymentFundingStatus, "approval_needed");
+    assert.equal(view.payouts.groceryCents, 1166);
+    assert.equal(view.payouts.fundingShortfallCents, 4972);
+    assert.equal(view.payouts.collectedCents, 0);
+    const payment = await h.call(
+      `/orders/${id}/payment-status`,
+      "GET",
+      undefined,
+      maya,
+    );
+    assert.equal(payment.body.approval, "approved");
+    assert.equal(payment.body.viable, false);
+    assert.deepEqual(payment.body.instructions, []);
+    const start = await h.call(
+      `/orders/${id}/status`,
+      "POST",
+      { status: "shopping" },
+      jordan,
+    );
+    assert.equal(start.body.error.code, "SHOPPING_NOT_FUNDED");
+  } finally {
+    await h.close();
+  }
+});
+
 test("approval is exact, every saved edit revokes it, and open groups never charge or close early", async () => {
   const h = await setup();
   try {
