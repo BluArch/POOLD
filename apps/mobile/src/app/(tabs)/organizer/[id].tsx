@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Image, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import type { OrganizerProfile } from "@poold/contracts";
 import {
@@ -10,6 +10,7 @@ import {
   useResource,
 } from "../../../components/ui";
 import { palette as P, type } from "../../../theme";
+import { ProfileAvatar } from "../../../components/ProfileAvatar";
 
 export default function Organizer() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -26,25 +27,23 @@ function Reviews({ id }: { id: string }) {
   return (
     <Screen
       back
-      title={profile?.name ?? "Organizer"}
-      subtitle="Organizer profile"
+      title="Organizer profile"
       onRefresh={() => void r.refresh()}
       refreshing={r.loading}
       header={
         profile && (
           <View style={styles.row}>
-            {profile.photo && (
-              <Image
-                source={{ uri: profile.photo }}
-                accessibilityLabel={`${profile.name}’s profile photo`}
-                style={{ width: 60, height: 60, borderRadius: 30 }}
-              />
-            )}
-            <Text style={type.label}>
-              {rating
-                ? `★ ${rating.average.toFixed(1)} out of 5 · ${rating.count} ${rating.count === 1 ? "rating" : "ratings"}`
-                : "No ratings yet"}
-            </Text>
+            <ProfileAvatar name={profile.name} photo={profile.photo} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text accessibilityRole="header" style={type.detailTitle}>
+                {profile.name}
+              </Text>
+              <Text style={type.label}>
+                {rating
+                  ? `★ ${rating.average.toFixed(1)} out of 5 · ${rating.count} ${rating.count === 1 ? "rating" : "ratings"}`
+                  : "No ratings yet"}
+              </Text>
+            </View>
           </View>
         )
       }

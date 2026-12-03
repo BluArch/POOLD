@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, Image } from "react-native";
+import { View, Text } from "react-native";
 import { router } from "expo-router";
-import * as ImagePicker from "expo-image-picker";
 import type { User } from "@poold/contracts";
 import { api } from "../../api";
 import { useSession } from "../../session";
@@ -16,10 +15,12 @@ import {
   useResource,
   ResourceState,
 } from "../../components/ui";
-import { palette as P, type } from "../../theme";
+import { type } from "../../theme";
 import { useRole } from "../../role";
 import { useTour } from "../../components/Tour";
 import { OrganizerLink } from "../../components/OrganizerLink";
+import { ProfileAvatar } from "../../components/ProfileAvatar";
+import { pickProfilePhoto } from "../../profile-photo";
 import { setPref } from "../../storage";
 type DevMail = { to: string; subject: string; text: string; createdAt: string };
 export default function Account() {
@@ -44,32 +45,12 @@ export default function Account() {
       roleSwitch
       header={
         <View style={styles.row}>
-          {photo ? (
-            <Image
-              source={{ uri: photo }}
-              accessibilityLabel="Your profile photo"
-              style={{ width: 72, height: 72, borderRadius: 36 }}
-            />
-          ) : (
-            <View
-              style={{
-                width: 72,
-                height: 72,
-                borderRadius: 36,
-                backgroundColor: role.colors.accent,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text style={[type.cardTitle, { color: P.white }]}>
-                {name
-                  .split(" ")
-                  .map((n) => n[0])
-                  .slice(0, 2)
-                  .join("")}
-              </Text>
-            </View>
-          )}
+          <ProfileAvatar
+            name={s.user?.name ?? ""}
+            photo={s.user?.photo ?? null}
+            size={72}
+            backgroundColor={role.colors.accent}
+          />
           <View style={{ flex: 1 }}>
             <Text style={[type.cardTitle, { color: role.colors.headerText }]}>
               {s.user?.name}
@@ -130,35 +111,44 @@ export default function Account() {
         <Text style={styles.h2}>Your details</Text>
         <Text style={styles.muted}>{s.user?.email}</Text>
         <Field label="Display name" value={name} onChangeText={setName} />
+        <View style={styles.row}>
+          <ProfileAvatar
+            name={name}
+            photo={photo}
+            size={52}
+            backgroundColor={role.colors.accent}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.label}>Profile photo (optional)</Text>
+            <Text style={type.mono}>
+              Buyers see this photo next to your name on your organizer profile.
+            </Text>
+          </View>
+        </View>
         <Button
           secondary
-          disabled={a.busy}
+          disabled={a.busy || r.loading}
           onPress={() =>
             void a.run(async () => {
-              const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ["images"],
-                allowsEditing: true,
-                aspect: [1, 1],
-                quality: 0.35,
-                base64: true,
-              });
-              if (result.canceled) return;
-              const asset = result.assets[0];
-              if (!asset.base64)
-                throw new Error(
-                  "Unable to read this photo. Choose another image.",
-                );
-              const value = `data:${asset.mimeType ?? "image/jpeg"};base64,${asset.base64}`;
-              if (value.length > 180000)
-                throw new Error("Choose a smaller image, up to about 130 KB.");
-              setPhoto(value);
+              const selected = await pickProfilePhoto();
+              if (selected) {
+                setPhoto(selected);
+                setMessage("");
+              }
             })
           }
         >
-          Choose profile photo
+          {photo ? "Change profile photo" : "Add profile photo"}
         </Button>
         {photo && (
-          <Button secondary onPress={() => setPhoto(null)}>
+          <Button
+            secondary
+            disabled={a.busy || r.loading}
+            onPress={() => {
+              setPhoto(null);
+              setMessage("");
+            }}
+          >
             Remove photo
           </Button>
         )}
