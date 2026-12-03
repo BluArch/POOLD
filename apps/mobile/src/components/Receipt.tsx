@@ -2,11 +2,13 @@ import React from "react";
 import { View, Text } from "react-native";
 import {
   type Item,
+  type OrderView,
   money,
   describeShare,
   shareCost,
   withMarkup,
 } from "@poold/contracts";
+import { organizerClaimFunding } from "@poold/contracts/funding";
 import { palette as P, type, shadow } from "../theme";
 import { styles } from "./ui";
 import { ItemIcon } from "./ItemIcon";
@@ -18,6 +20,15 @@ export const estimateFor = (i: Item, quantity: number, organizer = false) => {
   const cost = shareCost(i.priceCents, quantity, i.sharesPerPack);
   return organizer ? cost : withMarkup(cost);
 };
+export function selectionFunding(view: OrderView, quantity: (id: string) => number) {
+  if (!view.isOrganizer) return null;
+  return organizerClaimFunding(
+    view.items
+      .filter((i) => i.available && i.shortfallDecision !== "skip")
+      .map((i) => ({ ...i, selected: quantity(i.id) })),
+    view.order.maxMembers,
+  );
+}
 export function ReceiptLine({
   name,
   category,
@@ -110,6 +121,7 @@ export function ReceiptPanel({
   quantity,
   total,
   fee = 0,
+  organizerFunding,
   action,
   children,
 }: {
@@ -117,7 +129,7 @@ export function ReceiptPanel({
   quantity: (id: string) => number;
   total: number;
   fee?: number;
-  organizer: string;
+  organizerFunding: ReturnType<typeof selectionFunding>;
   action: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -139,7 +151,7 @@ export function ReceiptPanel({
         <View style={{ flex: 1 }}>
           <Text style={type.mono}>
             {shares
-              ? `${shares} ${shares === 1 ? "share" : "shares"}${fee ? ` + ${money(fee)} fee (5%)` : ""} · review and approve for group closure`
+              ? `${shares} ${shares === 1 ? "share" : "shares"}${fee ? ` + ${money(fee)} fee (5%)` : ""} · ${organizerFunding ? "you pay at the store" : "review and approve for group closure"}`
               : "Tap + to add a share"}
           </Text>
           <Text accessibilityLiveRegion="polite" style={type.total}>
@@ -147,6 +159,13 @@ export function ReceiptPanel({
           </Text>
         </View>
       </View>
+      {organizerFunding && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          {organizerFunding.additionalCents > 0
+            ? `Leave ${money(organizerFunding.additionalCents)} more for buyers to reach the ${money(organizerFunding.targetCents)} target. Choose fewer shares for yourself or add items to the group.`
+            : `Your selection leaves about ${money(organizerFunding.buyerCents)} for buyers to claim. The group target is ${money(organizerFunding.targetCents)}.`}
+        </Text>
+      )}
       {children}
       {action}
     </View>

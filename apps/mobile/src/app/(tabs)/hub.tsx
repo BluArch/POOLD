@@ -30,13 +30,13 @@ const TIPS: {
   },
   {
     icon: "lock-closed-outline",
-    title: "Close shares",
-    text: "Buyers’ cards get a hold for their shares. Nothing is charged yet.",
+    title: "Lock share selections",
+    text: "Once shares are locked, buyers can no longer add or change their selections.",
   },
   {
     icon: "receipt-outline",
     title: "Shop and upload proof",
-    text: "Starting shopping charges the holds and pays you the Costco cost of buyers’ shares. Upload the receipt and a photo.",
+    text: "Start shopping once the grocery payout is confirmed. Then upload the receipt and a photo of the items.",
   },
   {
     icon: "bag-handle-outline",

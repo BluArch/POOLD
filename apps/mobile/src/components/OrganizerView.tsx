@@ -1,4 +1,6 @@
-import { PaymentWorkflowPanel } from "./PaymentWorkflow";
+import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
+import { draftFunding } from "@poold/contracts/funding";
+import { DraftFundingNotice } from "./DraftFundingNotice";
 import React, { useEffect, useState } from "react";
 import { View, Text, Share, Pressable, Image } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -87,6 +89,10 @@ export function OrganizerView({
   useEffect(() => setViewing(Math.min(current, 2)), [current]);
 
   if (o.status === "draft") return <DraftReview view={v} refresh={refresh} />;
+  if (v.deadlineCancellationReason)
+    return (
+      <RepeatGroup orderId={o.id} title="Repeat with new shares" />
+    );
   if (o.status === "cancelled")
     return (
       <>
@@ -95,7 +101,7 @@ export function OrganizerView({
           <Text style={styles.muted}>Members were notified.</Text>
         </View>
         <PaymentWorkflowPanel view={v} refresh={refresh} />
-        <MoreOptions view={v} refresh={refresh} />
+        <RepeatGroup orderId={o.id} />
       </>
     );
 
@@ -127,7 +133,16 @@ export function OrganizerView({
       ) : (
         <HandOutStep view={v} refresh={refresh} readOnly={readOnly} />
       )}
-      <MoreOptions view={v} refresh={refresh} />
+      {o.status !== "completed" && (
+        <Advance
+          view={v}
+          to="cancelled"
+          label="Cancel group"
+          warning="This ends the group for everyone."
+          refresh={refresh}
+        />
+      )}
+      <RepeatGroup orderId={o.id} />
     </>
   );
 }
@@ -254,6 +269,7 @@ function Advance({
           <Text style={styles.muted}>{warning}</Text>
           <ErrorText message={a.error} />
           <Button
+            danger={to === "cancelled"}
             disabled={a.busy}
             onPress={() =>
               void a.run(async () => {
@@ -270,7 +286,12 @@ function Advance({
           </Button>
         </View>
       ) : (
-        <Button disabled={disabled} onPress={() => setConfirm(true)}>
+        <Button
+          secondary={to === "cancelled"}
+          danger={to === "cancelled"}
+          disabled={disabled}
+          onPress={() => setConfirm(true)}
+        >
           {label}
         </Button>
       )}
@@ -398,7 +419,7 @@ function CollectStep({
         <Advance
           view={v}
           to="locked"
-          label="Close shares"
+          label="Lock share selections"
           warning="Members can’t change their shares after this. Only current approved baskets are charged at the scheduled deadline. Grocery funds must be accessible before shopping."
           refresh={refresh}
           disabled={!myShare || Date.parse(o.deadline) > Date.now()}
@@ -598,14 +619,14 @@ function DemoBuyers({
     <View style={[styles.note, { gap: 8 }]}>
       <Text style={styles.label}>Demo</Text>
       <Text style={styles.text}>
-        Have the sample buyers (Jordan, Alex and Priya) fill up the packs, so
-        you can run the whole group from this one account.
+        Pick your own share first. Sample buyers can then claim every remaining
+        share across all listed packs.
       </Text>
       <ErrorText message={a.error} />
       <Button
         secondary
         icon="people-outline"
-        disabled={a.busy}
+        disabled={a.busy || !v.myClaims.some((c) => c.available && c.quantity > 0)}
         onPress={() =>
           void a.run(async () => {
             await post(`/orders/${v.order.id}/demo-buyers`, {});
@@ -683,6 +704,7 @@ function ShopStep({
     (i) => i.shortfall > 0 && i.shortfallDecision === "pending",
   ).length;
   const shopping = o.status === "shopping";
+  const shortfall = v.payouts?.fundingShortfallCents ?? 0;
 
   return (
     <>
@@ -744,13 +766,15 @@ function ShopStep({
             v.paymentFundingStatus !== "funded"
           }
           blocker={
-            v.paymentFundingStatus !== "funded"
-              ? "Complete payment recovery and wait for the full grocery payout before shopping."
-              : pending > 0
-                ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
-                : needed.length === 0
-                  ? "Nothing to buy. You can cancel under More options."
-                  : undefined
+            v.paymentFundingStatus === "approval_needed" && shortfall > 0
+              ? `Buyers claimed ${money(v.payouts?.groceryCents ?? 0)} in groceries. The markup and service fees fell ${money(shortfall)} short of covering the reward and payment costs. Repeat the list to pick a smaller share for yourself and give buyers a new deadline to claim the rest.`
+              : v.paymentFundingStatus !== "funded"
+                ? "Check Group funding for the next step. Shopping opens once the grocery payout is confirmed."
+                : pending > 0
+                  ? `Decide what to do with ${pending} unfilled pack${pending === 1 ? "" : "s"} first.`
+                  : needed.length === 0
+                    ? "Nothing to buy. Select Cancel group to end this run."
+                    : undefined
           }
         />
       )}
@@ -1274,15 +1298,16 @@ function MoneyCard({ view: v }: { view: OrderView }) {
             {open
               ? "Buyers’ shares"
               : locked
-                ? "Collecting approved payments"
+                ? fundingStatusLabel(
+                    v.paymentFundingStatus,
+                    (p?.fundingShortfallCents ?? 0) > 0,
+                  )
                 : "Money collected"}
           </Text>
           <Text style={type.mono}>
             {open
               ? "Nothing is charged while shares are open"
-              : locked
-                ? "Shopping waits for the complete grocery payout"
-                : "Grocery and reward funding are tracked separately"}
+              : "Grocery and reward funding are tracked separately"}
           </Text>
         </View>
         <Text style={styles.h3}>
@@ -1356,10 +1381,44 @@ function DraftReview({
 }) {
   const o = v.order,
     a = useAction();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const funding = draftFunding(
+    v.items.filter((item) => item.available && !item.offerUnavailable),
+    o.maxMembers,
+  );
+  if (confirmDelete)
+    return (
+      <View style={styles.note}>
+        <Text style={styles.h3}>Delete “{o.name}”?</Text>
+        <Text style={styles.muted}>
+          This permanently deletes the draft and its items.
+        </Text>
+        <ErrorText message={a.error} />
+        <Button
+          secondary
+          disabled={a.busy}
+          onPress={() => setConfirmDelete(false)}
+        >
+          Keep draft
+        </Button>
+        <Button
+          danger
+          disabled={a.busy}
+          onPress={() =>
+            void a.run(async () => {
+              await api(`/orders/${o.id}`, { method: "DELETE" });
+              router.replace("/(tabs)/organize");
+            })
+          }
+        >
+          {a.busy ? "Deleting…" : "Delete draft"}
+        </Button>
+      </View>
+    );
   return (
     <>
       <View style={styles.note}>
-        <Text style={styles.h3}>Ready to publish?</Text>
+        <Text style={styles.h3}>Draft review</Text>
         <Text style={styles.muted}>
           {o.visibility === "private"
             ? "Only people with your link can join."
@@ -1396,9 +1455,10 @@ function DraftReview({
       >
         Edit draft
       </Button>
+      <DraftFundingNotice plan={funding} />
       <ErrorText message={a.error} />
       <Button
-        disabled={a.busy}
+        disabled={a.busy || funding.additionalCents > 0}
         onPress={() =>
           void a.run(async () => {
             await post(`/orders/${o.id}/publish`);
@@ -1408,36 +1468,29 @@ function DraftReview({
       >
         Publish group
       </Button>
+      <Button
+        secondary
+        danger
+        disabled={a.busy}
+        onPress={() => setConfirmDelete(true)}
+      >
+        Delete draft
+      </Button>
     </>
   );
 }
 
-/* ---------- Less common actions ---------- */
-function MoreOptions({
-  view: v,
-  refresh,
+/* ---------- Repeat an existing group ---------- */
+function RepeatGroup({
+  orderId,
+  title = "Repeat as a new draft",
 }: {
-  view: OrderView;
-  refresh: () => Promise<void>;
+  orderId: string;
+  title?: string;
 }) {
-  const o = v.order,
-    [repeat, setRepeat] = useState(false);
-  const ended = ["completed", "cancelled"].includes(o.status);
   return (
-    <Collapsible title="More options" summary="Repeat or cancel">
-      <Button secondary onPress={() => setRepeat(!repeat)}>
-        {repeat ? "Close repeat setup" : "Repeat as a new draft"}
-      </Button>
-      {repeat && <RepeatOrder orderId={o.id} />}
-      {!ended && (
-        <Advance
-          view={v}
-          to="cancelled"
-          label="Cancel group"
-          warning="This ends the group for everyone."
-          refresh={refresh}
-        />
-      )}
+    <Collapsible title={title} summary="Copy this list and choose new dates">
+      <RepeatOrder orderId={orderId} />
     </Collapsible>
   );
 }

@@ -128,7 +128,7 @@ test("Requests: creators edit/delete their own, groups take requests while open"
     }
     const oid = await h.create(
       draft({
-        items: [itemFromUnits({ ...kd, shareUnits: 4, packCount: 1 })],
+        items: [itemFromUnits({ ...kd, shareUnits: 4, packCount: 40 })],
         retailerId: "costco",
         locationId: branch,
       }),

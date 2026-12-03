@@ -5,10 +5,15 @@ import {
   cancelSupplement,
 } from "./supplements.js";
 import { Router } from "express";
+import { money } from "@poold/contracts";
+import { draftFunding } from "@poold/contracts/funding";
+import { closeProblem } from "../fulfillment.js";
+import { basketSnapshot } from "./baskets.js";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
 import { verified } from "../auth.js";
 import { getOrder, owner } from "../order-model.js";
+import { demoBuyerIds } from "../demo-buyers.js";
 import { fail } from "../errors.js";
 import { rows, first, execute, transaction } from "../db.js";
 import { hash, token } from "../security.js";
@@ -175,7 +180,9 @@ export function paymentRoutes(db: Pool, production = false) {
     await allowed(oid, req.user!.id);
     const b = agreed.parse(req.body);
     res.json(
-      await approveBasket(db, oid, req.user!.id, b.fingerprint, b.amountCents),
+      await transaction(db, (c) =>
+        approveBasket(c, oid, req.user!.id, b.fingerprint, b.amountCents),
+      ),
     );
   });
   r.post("/orders/:id/payment-revoke", verified, async (req, res) => {
@@ -445,60 +452,83 @@ export function paymentRoutes(db: Pool, production = false) {
         scheduleInOneMinute: z.boolean().default(false),
       })
       .parse(req.body);
-    const demo = await first(db, "SELECT demo FROM users WHERE id=?", [
-      req.user!.id,
-    ]);
-    const members = await rows(
-      db,
-      "SELECT user_id FROM memberships WHERE order_id=?",
-      [oid],
-    );
-    if (
-      !demo?.demo ||
-      members.some(
-        (m) =>
-          m.user_id !== req.user!.id &&
-          !["demo-jordan", "demo-alex", "demo-priya"].includes(m.user_id),
-      )
-    )
+    const uid = req.user!.id;
+    if (!req.user!.demo)
       fail(
         403,
         "DEMO_ONLY",
-        "Sample approvals are only for the demo organizer and sample buyers.",
+        "Only a demo organizer can approve sample baskets.",
       );
-    await transaction(db, async (c) => {
-      const o = await getOrder(c, oid, req.user!.id, undefined, true);
-      owner(o, req.user!.id);
-      if (o.status !== "open")
+    const deadline = await transaction(db, async (c) => {
+      const o = await getOrder(c, oid, uid, undefined, true);
+      owner(o, uid);
+      if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
         fail(409, "GROUP_CLOSED", "Schedule the sample run before closure.");
-      if (body.scheduleInOneMinute) {
-        await execute(
-          c,
-          "UPDATE orders SET deadline=?,revision=revision+1 WHERE id=?",
-          [new Date(Date.now() + 60000), oid],
+      const buyers = await rows(
+        c,
+        "SELECT user_id FROM memberships WHERE order_id=? AND user_id<>?",
+        [oid, uid],
+      );
+      const sampleIds = demoBuyerIds(uid);
+      if (buyers.some((buyer) => !sampleIds.includes(buyer.user_id)))
+        fail(
+          403,
+          "DEMO_ONLY",
+          "This group includes a non-demo buyer. Each buyer must approve their own basket.",
         );
-        await invalidateApprovals(c, oid);
-      }
-    });
-    const o = await allowed(oid, req.user!.id);
-    for (const m of members.filter((m) => m.user_id !== req.user!.id)) {
-      const q = await quoteFor(db, o, m.user_id);
-      if (q.profile?.provider !== "demo")
+      if (
+        process.env.PAYMENTS_PROVIDER === "stripe_test" ||
+        (await profile(c, uid))?.provider === "stripe_test"
+      )
         fail(
           409,
           "DEMO_ONLY",
           "Sandbox provider cards cannot use simulated consent.",
         );
-      if (q.mine)
-        await approveBasket(
-          db,
+      if (body.scheduleInOneMinute) {
+        const problem = await closeProblem(c, o);
+        if (problem) fail(409, problem.code, problem.message);
+        const basket = await basketSnapshot(c, oid);
+        if (!basket.pricing?.formationMet) {
+          const claimed = basket.pricing?.budgetCents ?? 0;
+          const target = draftFunding([], o.max_members).targetCents;
+          fail(
+            409,
+            "UNDERFUNDED_CLAIMS",
+            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before scheduling closure.`,
+          );
+        }
+        if (basket.problems.length)
+          fail(409, "INCOMPLETE_PACKS", basket.problems.join(" "));
+        o.deadline = new Date(Date.now() + 60000);
+        o.revision = Number(o.revision) + 1;
+        await execute(c, "UPDATE orders SET deadline=?,revision=? WHERE id=?", [
+          o.deadline,
+          o.revision,
           oid,
-          m.user_id,
-          q.fingerprint,
-          q.mine.totalCents,
-        );
-    }
-    res.json({ ok: true, deadline: o.deadline });
+        ]);
+        await invalidateApprovals(c, oid);
+      }
+      for (const buyer of buyers) {
+        const q = await quoteFor(c, o, buyer.user_id);
+        if (q.profile && q.profile.provider !== "demo")
+          fail(
+            409,
+            "DEMO_ONLY",
+            "Sandbox provider cards cannot use simulated consent.",
+          );
+        if (q.mine)
+          await approveBasket(
+            c,
+            oid,
+            buyer.user_id,
+            q.fingerprint,
+            q.mine.totalCents,
+          );
+      }
+      return o.deadline;
+    });
+    res.json({ ok: true, deadline });
   });
   r.post("/orders/:id/payment-action", verified, async (req, res) => {
     stripeTestClient(production);

@@ -18,6 +18,7 @@ Errors have `{ "error": { "code": "CAPACITY", "message": "...", "details": [] } 
 | POST | `/auth/logout` | Revokes the current session |
 | POST | `/auth/demo` | Demo mode only; `{userId,native?}` accepts `demo-maya` or `demo-jordan`; Maya opens on the buyer side and Jordan on the organizer side |
 | GET/PATCH | `/profile` | Own profile; PATCH `{name,photo}` where photo is a small PNG/JPEG/WebP data URL or null |
+| GET | `/organizers/:id?page=1` | Verified accounts can read an organizer’s display name, photo, overall rating and buyer reviews. Returns up to 20 ratings, newest first, with stars, optional comment, date and a `hasMore` flag. |
 
 Sessions expire after 7 days. Passwords use salted scrypt; session tokens are hashed; email codes are stored as keyed HMACs bound to the account and challenge. Public user objects expose only the authenticated user's email. Organizer packing views contain display names, photos, verification badges and completed-order counts, never member emails or collection codes.
 
@@ -29,9 +30,12 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 | POST | `/orders` | `OrderInput`; creates draft, never publishes implicitly; `{id}` |
 | GET | `/orders/:id` | `OrderView`; optional `?invite=...`; private draft is organizer-only |
 | PUT | `/orders/:id` | Complete `OrderInput`; organizer draft edits only |
-| POST | `/orders/:id/publish` | Organizer review action, with future deadline and valid items |
+| DELETE | `/orders/:id` | Organizer permanently deletes their unpublished draft and its items |
+| POST | `/orders/:id/publish` | Requires a future deadline, valid items and enough buyer groceries to cover the reward and payment fees. The whole-dollar target allows one card per buyer slot and reserves the cheapest share for the organizer. A shortfall returns 409 `UNDERFUNDED_DRAFT` with the additional grocery value required. |
 | POST | `/orders/:id/invite` | `{email}`; in-app invitation for existing user, email link for new user |
-| PUT | `/orders/:id/claims` | `{revision,attending,claims:[{itemId,quantity}]}`; replaces own selection atomically; optional invite query for first private claim |
+| PUT | `/orders/:id/claims` | Replaces the member’s selection using `{revision,attending,claims:[{itemId,quantity}]}`. Accepts an invite query for a first private claim. A larger organizer selection that leaves a qualifying list below its buyer target returns 409 `ORGANIZER_SHARE_BUDGET`. |
+| POST | `/orders/:id/demo-buyers` | After the demo organizer claims a share, sample buyers fill the remaining shares across all available packs within the group's membership limit. |
+| POST | `/orders/:id/demo-payment-approvals` | With `scheduleInOneMinute: true`, checks the organizer's share, actual buyer funding and pack coverage before changing the deadline and recording sample approvals. |
 | PATCH | `/orders/:id/items/:itemId` | Organizer `{priceCents?,available?,bought?,shortfallDecision?}` |
 | POST | `/orders/:id/status` | Organizer `{status}`; lock/shop/ready/complete/cancel |
 | POST | `/orders/:id/pack` | Organizer `{userId,packed}` |

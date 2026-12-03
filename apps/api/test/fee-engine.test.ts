@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   allocate,
+  draftFunding,
+  organizerClaimFunding,
   priceGroup,
   PILOT_POLICY,
   rewardFor,
@@ -27,6 +29,79 @@ test("fixed 15% goods markup then 5% service fee funds two payouts and one compl
   assert.ok(!("operatingCents" in PILOT_POLICY));
   assert.ok(!("monthlyAccountCents" in PILOT_POLICY));
 });
+test("draft funding reserves an organizer share and updates as items and packs change", () => {
+  const empty = draftFunding([], 6);
+  assert.equal(empty.additionalCents, empty.targetCents);
+  const eggs = { priceCents: 1001, sharesPerPack: 5, packCount: 1 };
+  const one = draftFunding([eggs], 6);
+  assert.equal(one.organizerShareCents, 201);
+  assert.equal(one.buyerGroceriesCents, 800);
+  assert.equal(one.additionalCents, empty.targetCents - 800);
+  const two = draftFunding([{ ...eggs, packCount: 2 }], 6);
+  assert.equal(two.additionalCents, one.additionalCents - 1001);
+  const rice = { priceCents: 400, sharesPerPack: 4, packCount: 2 };
+  const both = draftFunding([eggs, rice], 6);
+  assert.equal(both.organizerShareCents, 100);
+  assert.equal(both.buyerGroceriesCents, 1701);
+  assert.equal(both.additionalCents, empty.targetCents - 1701);
+  assert.equal(
+    draftFunding([{ ...eggs, packCount: 45 }], 6).additionalCents,
+    0,
+  );
+});
+
+test("organizer selections preserve buyer capacity and allow an older oversized basket to shrink", () => {
+  const list = [
+    {
+      priceCents: 10000,
+      packCount: 4,
+      sharesPerPack: 10,
+      mine: 1,
+      selected: 7,
+    },
+  ];
+  const blocked = organizerClaimFunding(list, 6);
+  assert.equal(blocked.buyerCents, 33000);
+  assert.equal(blocked.additionalCents, 600);
+  assert.equal(blocked.blocked, true);
+  assert.equal(
+    organizerClaimFunding([{ ...list[0], selected: 6 }], 6).blocked,
+    false,
+  );
+  assert.equal(
+    organizerClaimFunding([{ ...list[0], mine: 10 }], 6).blocked,
+    false,
+  );
+});
+
+test("each publish target covers the reward and fees even if every buyer pays separately", () => {
+  let previous = 0;
+  for (let maxMembers = 2; maxMembers <= 10; maxMembers++) {
+    const plan = draftFunding([], maxMembers);
+    assert.ok(plan.targetCents >= previous);
+    previous = plan.targetCents;
+    const baskets = Array.from({ length: plan.buyers }, (_, i) => ({
+      memberId: String(i),
+      groceryCents:
+        Math.floor(plan.targetCents / plan.buyers) +
+        Number(i < plan.targetCents % plan.buyers),
+    }));
+    const price = priceGroup(baskets);
+    assert.equal(price.formationMet, true);
+    assert.equal(plan.rewardCents, price.organizerCents);
+    assert.ok(
+      plan.paymentCostsCents >=
+        price.processingCents +
+          price.groceryPayoutCostCents +
+          price.rewardPayoutCostCents,
+    );
+    assert.ok(
+      price.markupCents + price.serviceFeeCents >=
+        plan.rewardCents + plan.paymentCostsCents,
+    );
+  }
+});
+
 test("small runs are blocked without increasing the fixed rates; viability uses actual card count", () => {
   const low = priceGroup(
     ["a", "b", "c", "d"].map((memberId) => ({ memberId, groceryCents: 5000 })),

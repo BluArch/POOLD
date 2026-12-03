@@ -176,7 +176,7 @@ export function draft(overrides: Partial<OrderInput> = {}): OrderInput {
         packLabel: "30 eggs",
         shareLabel: "6 eggs",
         sharesPerPack: 5,
-        packCount: 1,
+        packCount: 40,
         priceCents: 1001,
         referenceShareCents: null,
         storage: "Refrigerate",

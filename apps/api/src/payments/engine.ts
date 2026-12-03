@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { Pool } from "mysql2/promise";
+import { money } from "@poold/contracts";
+import type { Pool, PoolConnection } from "mysql2/promise";
 import { first, rows, execute, transaction, type DB } from "../db.js";
 import { id } from "../security.js";
 import { fail } from "../errors.js";
@@ -80,89 +81,87 @@ export async function quoteFor(db: DB, o: any, uid: string) {
   };
 }
 export async function approveBasket(
-  db: Pool,
+  c: PoolConnection,
   oid: string,
   uid: string,
   hash: string,
   amount: number,
   now = new Date(),
 ) {
-  return transaction(db, async (c) => {
-    const o = await first(c, "SELECT * FROM orders WHERE id=? FOR UPDATE", [
+  const o = await first(c, "SELECT * FROM orders WHERE id=? FOR UPDATE", [
+    oid,
+  ]);
+  if (!o || !["open", "locked"].includes(o.status))
+    fail(409, "GROUP_CLOSED", "This group cannot accept basket approval.");
+  const batch = await first(
+    c,
+    "SELECT * FROM funding_batches WHERE order_id=?",
+    [oid],
+  );
+  if (
+    o.status === "locked" &&
+    (!batch ||
+      batch.status !== "approval_needed" ||
+      new Date(batch.retry_until) <= now)
+  )
+    fail(
+      409,
+      "GROUP_CLOSED",
+      "Only the frozen unpaid basket can be approved during approval recovery.",
+    );
+  if (o.status === "open" && new Date(o.deadline) <= now)
+    fail(
+      409,
+      "GROUP_CLOSED",
+      "Wait for closure finalization before recovering approval.",
+    );
+  const q = await quoteFor(c, o, uid);
+  if (!q.mine) fail(409, "EMPTY_BASKET", "Select shares before approving.");
+  if (!q.profile?.ready)
+    fail(409, "CARD_REQUIRED", "Save a payment method first.");
+  if (q.fingerprint !== hash || q.mine.totalCents !== amount)
+    fail(
+      409,
+      "QUOTE_CHANGED",
+      "Review the current itemized total and schedule again.",
+    );
+  if (q.profile.provider === "stripe_test") {
+    const connected = await first(
+      c,
+      "SELECT * FROM connected_accounts WHERE organizer_id=?",
+      [o.organizer_id],
+    );
+    if (!connected?.payouts_enabled || !connected.instant_eligible)
+      fail(
+        409,
+        "ORGANIZER_NOT_READY",
+        "The organizer must finish sandbox payout onboarding first.",
+      );
+  }
+  const same = await first(
+    c,
+    "SELECT id FROM payment_approvals WHERE order_id=? AND member_id=? AND fingerprint=? AND status='approved'",
+    [oid, uid, hash],
+  );
+  if (same) return { id: same.id, status: "approved" };
+  await invalidateApprovals(c, oid, uid);
+  const aid = id();
+  await execute(
+    c,
+    "INSERT INTO payment_approvals(id,order_id,member_id,fingerprint,snapshot) VALUES(?,?,?,?,?)",
+    [
+      aid,
       oid,
-    ]);
-    if (!o || !["open", "locked"].includes(o.status))
-      fail(409, "GROUP_CLOSED", "This group cannot accept basket approval.");
-    const batch = await first(
-      c,
-      "SELECT * FROM funding_batches WHERE order_id=?",
-      [oid],
-    );
-    if (
-      o.status === "locked" &&
-      (!batch ||
-        batch.status !== "approval_needed" ||
-        new Date(batch.retry_until) <= now)
-    )
-      fail(
-        409,
-        "GROUP_CLOSED",
-        "Only the frozen unpaid basket can be approved during approval recovery.",
-      );
-    if (o.status === "open" && new Date(o.deadline) <= now)
-      fail(
-        409,
-        "GROUP_CLOSED",
-        "Wait for closure finalization before recovering approval.",
-      );
-    const q = await quoteFor(c, o, uid);
-    if (!q.mine) fail(409, "EMPTY_BASKET", "Select shares before approving.");
-    if (!q.profile?.ready)
-      fail(409, "CARD_REQUIRED", "Save a payment method first.");
-    if (q.fingerprint !== hash || q.mine.totalCents !== amount)
-      fail(
-        409,
-        "QUOTE_CHANGED",
-        "Review the current itemized total and schedule again.",
-      );
-    if (q.profile.provider === "stripe_test") {
-      const connected = await first(
-        c,
-        "SELECT * FROM connected_accounts WHERE organizer_id=?",
-        [o.organizer_id],
-      );
-      if (!connected?.payouts_enabled || !connected.instant_eligible)
-        fail(
-          409,
-          "ORGANIZER_NOT_READY",
-          "The organizer must finish sandbox payout onboarding first.",
-        );
-    }
-    const same = await first(
-      c,
-      "SELECT id FROM payment_approvals WHERE order_id=? AND member_id=? AND fingerprint=? AND status='approved'",
-      [oid, uid, hash],
-    );
-    if (same) return { id: same.id, status: "approved" };
-    await invalidateApprovals(c, oid, uid);
-    const aid = id();
-    await execute(
-      c,
-      "INSERT INTO payment_approvals(id,order_id,member_id,fingerprint,snapshot) VALUES(?,?,?,?,?)",
-      [
-        aid,
-        oid,
-        uid,
-        hash,
-        JSON.stringify({
-          ...q.details,
-          approvedAt: now.toISOString(),
-          consentVersion: "scheduled-basket-v1",
-        }),
-      ],
-    );
-    return { id: aid, status: "approved" };
-  });
+      uid,
+      hash,
+      JSON.stringify({
+        ...q.details,
+        approvedAt: now.toISOString(),
+        consentVersion: "scheduled-basket-v1",
+      }),
+    ],
+  );
+  return { id: aid, status: "approved" };
 }
 export async function enqueue(
   db: DB,
@@ -231,7 +230,21 @@ export async function instruction(
   });
   return iid;
 }
-export async function prepareClose(db: DB, o: any, now = new Date()) {
+type ClosingBasket = Awaited<ReturnType<typeof basketSnapshot>>;
+
+function buyerFundingProblem(pricing: ClosingBasket["pricing"]) {
+  if (!pricing)
+    return "Buyer claims totalled $0.00 in groceries at the deadline. The group could not cover the organizer reward and payment fees. Nobody was charged.";
+  if (!pricing.formationMet)
+    return `Buyers claimed ${money(pricing.budgetCents)} in groceries by the deadline. The markup and service fees fell ${money(-pricing.remainderCents)} short of covering the organizer reward and payment fees. Nobody was charged.`;
+}
+
+export async function prepareClose(
+  db: DB,
+  o: any,
+  now = new Date(),
+  missingOrganizerShare = false,
+) {
   if (new Date(o.deadline) > now)
     fail(
       409,
@@ -243,7 +256,9 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
     "SELECT * FROM funding_batches WHERE order_id=?",
     [o.id],
   );
-  if (existing && existing.status !== "approval_needed") return;
+  if (o.status === "cancelled" || existing?.status === "cancelled")
+    return "cancelled";
+  if (existing && existing.status !== "approval_needed") return "locked";
   if (
     (await first(
       db,
@@ -264,8 +279,60 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
       "LEGACY_PAYMENT_REVIEW",
       "Reconcile existing sandbox holds before using scheduled payments.",
     );
-  const snap = await basketSnapshot(db, o.id),
-    pricing = snap.pricing;
+  // Older versions left insufficient demand in approval recovery. Preserve
+  // what those buyers actually claimed at their original deadline.
+  const frozen = existing ? json<ClosingBasket>(existing.snapshot) : null;
+  const snap =
+    frozen && !frozen.pricing?.formationMet
+      ? frozen
+      : await basketSnapshot(db, o.id);
+  const pricing = snap.pricing;
+  const cancellationReason =
+    buyerFundingProblem(pricing) ??
+    (missingOrganizerShare
+      ? "The organizer didn’t claim a share by the deadline. Nobody was charged."
+      : undefined);
+  async function saveBatch(
+    status: "cancelled" | "approval_needed" | "charging",
+    provider: string,
+    issues: string[],
+  ) {
+    await execute(
+      db,
+      `INSERT INTO funding_batches(order_id,provider,status,snapshot,grocery_cents,reward_cents,retry_until,takeover_until)
+       VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),snapshot=VALUES(snapshot),
+       grocery_cents=VALUES(grocery_cents),reward_cents=VALUES(reward_cents),provider=VALUES(provider)`,
+      [
+        o.id,
+        provider,
+        status,
+        JSON.stringify({ ...snap, issues, cancellationReason }),
+        pricing?.budgetCents ?? 0,
+        pricing?.organizerCents ?? 0,
+        new Date(now.getTime() + RETRY_MS),
+        new Date(now.getTime() + RETRY_MS + TAKEOVER_MS),
+      ],
+    );
+  }
+  if (cancellationReason) {
+    const provider =
+      existing?.provider ??
+      (process.env.PAYMENTS_PROVIDER === "stripe_test"
+        ? "stripe_test"
+        : "demo");
+    await saveBatch("cancelled", provider, [cancellationReason]);
+    await execute(db, "UPDATE orders SET status='cancelled' WHERE id=?", [
+      o.id,
+    ]);
+    await invalidateApprovals(db, o.id);
+    await notifyMembers(
+      db,
+      o.id,
+      `${o.name} was cancelled. ${cancellationReason}`,
+      `deadline-cancel:${o.id}`,
+    );
+    return "cancelled";
+  }
   const approvals: any[] = [];
   let provider = "demo";
   const issues = [...snap.problems];
@@ -278,10 +345,6 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
   )
     issues.push(
       "Resolve the organizer's previous grocery advance before funding another run.",
-    );
-  if (!pricing?.formationMet)
-    issues.push(
-      "This run does not cover its reward and payment costs at the fixed 15% / 5% rates.",
     );
   for (const m of pricing?.members ?? []) {
     const q = await quoteFor(db, o, m.memberId);
@@ -299,20 +362,10 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
   }
   if (approvals.some((a) => a.q.profile.provider !== provider))
     issues.push("All payments in a run must use the same provider.");
-  const state = issues.length ? "approval_needed" : "charging";
-  await execute(
-    db,
-    `INSERT INTO funding_batches(order_id,provider,status,snapshot,grocery_cents,reward_cents,retry_until,takeover_until) VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status),snapshot=VALUES(snapshot),grocery_cents=VALUES(grocery_cents),reward_cents=VALUES(reward_cents),provider=VALUES(provider)`,
-    [
-      o.id,
-      provider,
-      state,
-      JSON.stringify({ ...snap, issues }),
-      pricing?.budgetCents ?? 0,
-      pricing?.organizerCents ?? 0,
-      new Date(now.getTime() + RETRY_MS),
-      new Date(now.getTime() + RETRY_MS + TAKEOVER_MS),
-    ],
+  await saveBatch(
+    issues.length ? "approval_needed" : "charging",
+    provider,
+    issues,
   );
   await execute(db, "UPDATE orders SET status='locked' WHERE id=?", [o.id]);
   if (issues.length) {
@@ -322,7 +375,7 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
       `${o.name}: shares closed. Review the funding and current approvals before payment can begin.`,
       `approval-needed:${o.id}`,
     );
-    return;
+    return "locked";
   }
   await execute(
     db,
@@ -349,6 +402,7 @@ export async function prepareClose(db: DB, o: any, now = new Date()) {
     `${o.name}: shares are closed. Approved payments are being collected; shopping waits for grocery funding.`,
     `scheduled-close:${o.id}`,
   );
+  return "locked";
 }
 export async function retryPayment(
   db: Pool,
@@ -947,6 +1001,17 @@ export async function progressFunding(db: Pool, now = new Date()) {
         b = await first(c, "SELECT * FROM funding_batches WHERE order_id=?", [
           entry.order_id,
         ]);
+      // Another worker can finish the batch while this one waits for the order lock.
+      if (b.status === "cancelled") return;
+      if (
+        o.status === "locked" &&
+        b.status === "approval_needed" &&
+        new Date(o.deadline) <= now &&
+        !json(b.snapshot).pricing?.formationMet
+      ) {
+        await prepareClose(c, o, now);
+        return;
+      }
       if (o.status === "cancelled" || new Date(b.takeover_until) <= now) {
         if (o.status !== "cancelled")
           await execute(c, "UPDATE orders SET status='cancelled' WHERE id=?", [

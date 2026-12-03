@@ -20,6 +20,7 @@ import {
   ReceiptPanel,
   ReceiptLine,
   estimateFor,
+  selectionFunding,
 } from "../../../components/Receipt";
 import { Zigzag } from "../../../components/Market";
 export default function Claim() {
@@ -42,9 +43,11 @@ export default function Claim() {
     }
   }, [r.data]);
   const v = r.data;
+  const quantity = (id: string) => Number(quantities[id] || 0);
+  const funding = v ? selectionFunding(v, quantity) : null;
   const selections = v?.items.filter((i) => Number(quantities[i.id]) > 0) ?? [];
   const estimate = selections.reduce(
-    (n, i) => n + estimateFor(i, Number(quantities[i.id] || 0)),
+    (n, i) => n + estimateFor(i, quantity(i.id), v?.isOrganizer),
     0,
   );
   const save = () =>
@@ -76,6 +79,7 @@ export default function Claim() {
               <ShareItemCard
                 key={i.id}
                 item={i}
+                organizer={v.isOrganizer}
                 quantity={Number(quantities[i.id] || 0)}
                 onChange={(q) =>
                   setQuantities({ ...quantities, [i.id]: String(q) })
@@ -92,7 +96,7 @@ export default function Claim() {
                     category={i.category}
                     cost={
                       i.available
-                        ? money(estimateFor(i, Number(quantities[i.id])))
+                        ? money(estimateFor(i, quantity(i.id), v.isOrganizer))
                         : "Unavailable"
                     }
                   />
@@ -133,16 +137,16 @@ export default function Claim() {
           <ScreenFooter>
             <ReceiptPanel
               items={selections}
-              quantity={(id) => Number(quantities[id] || 0)}
+              quantity={quantity}
               total={estimate}
-              organizer={v.order.organizerName}
+              organizerFunding={funding}
               action={
                 <View style={{ gap: 8 }}>
                   {review ? (
                     <>
                       <Button
                         disabled={
-                          a.busy || (selections.length > 0 && !attending)
+                          a.busy || funding?.blocked || (selections.length > 0 && !attending)
                         }
                         onPress={() => void save()}
                       >
@@ -160,6 +164,7 @@ export default function Claim() {
                     <Button
                       disabled={
                         v.order.status !== "open" ||
+                        funding?.blocked ||
                         Date.parse(v.order.deadline) <= Date.now()
                       }
                       onPress={() =>

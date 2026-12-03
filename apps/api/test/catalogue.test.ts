@@ -301,7 +301,7 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
       packUnits: picked.packUnits,
       shareUnits: 1,
       priceCents: picked.priceCents,
-      packCount: 1,
+      packCount: 25,
       storage: "",
       offerId: picked.offerId,
       offerRevision: picked.revision,

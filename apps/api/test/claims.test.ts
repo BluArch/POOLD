@@ -6,7 +6,10 @@ test("Phase C: concurrent last-share claims, edits, rollback, costs and deadline
   const h = await setup();
   const { tokens: t, call } = h;
   try {
-    const id = await h.create();
+    const eggs = draft().items[0];
+    const id = await h.create(
+      draft({ items: [{ ...eggs, packCount: 1 }, { ...eggs, name: "Rice" }] }),
+    );
     await h.publish(id);
     const view = (await call(`/orders/${id}`, "GET", undefined, t.maya)).body;
     const item = view.items[0];

@@ -106,7 +106,7 @@ export function Screen({
   roleSwitch = false,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: React.ReactNode;
   children: React.ReactNode;
   back?: boolean;
   refreshing?: boolean;

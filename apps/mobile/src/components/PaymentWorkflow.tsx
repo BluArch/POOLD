@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { View, Text, Linking } from "react-native";
 import { router } from "expo-router";
 import { money, type OrderView, type PaymentWorkflow } from "@poold/contracts";
+import { draftFunding } from "@poold/contracts/funding";
 import { post } from "../api";
 import {
   Button,
@@ -29,6 +30,11 @@ const LABELS: Record<string, string> = {
   cancelled: "Run canceled — refunds confirmed",
   needs_attention: "Payment needs support review",
 };
+export function fundingStatusLabel(status?: string, underfunded = false) {
+  if (status === "approval_needed" && underfunded)
+    return "Buyer purchases don’t cover the group costs";
+  return LABELS[status ?? ""] ?? "Checking payment status…";
+}
 export function PaymentWorkflowPanel({
   view: v,
   refresh,
@@ -44,6 +50,10 @@ export function PaymentWorkflowPanel({
   const session = useSession();
   const state = resource.data,
     q = state?.quote;
+  const shortfall = v.payouts?.fundingShortfallCents ?? 0;
+  const target = draftFunding([], v.order.maxMembers).targetCents;
+  const claimed = state?.organizer?.groceryCents ?? 0;
+  const hasOwnShare = v.myClaims.some((c) => c.available && c.quantity > 0);
   useEffect(() => {
     setAgreed(false);
     void resource.refresh();
@@ -77,7 +87,10 @@ export function PaymentWorkflowPanel({
           : "Demo simulation — no money moves"}
       </Text>
       <Text accessibilityLiveRegion="polite" style={styles.label}>
-        {LABELS[state?.status ?? ""] ?? "Loading payment status…"}
+        {fundingStatusLabel(
+          state?.status,
+          v.order.status === "locked" && state?.viable === false,
+        )}
       </Text>
       {q && !v.isOrganizer && (
         <>
@@ -330,29 +343,41 @@ export function PaymentWorkflowPanel({
           )}
         </>
       )}
-      {v.isOrganizer && session.user?.demo && v.order.status === "open" && (
-        <Button
-          secondary
-          disabled={action.busy}
-          onPress={() =>
-            perform(() =>
-              post(`/orders/${v.order.id}/demo-payment-approvals`, {
-                agreed: true,
-                scheduleInOneMinute: true,
-              }),
-            )
-          }
-        >
-          Demo: approve sample buyers and schedule closure in one minute
-        </Button>
-      )}
+      {v.isOrganizer &&
+        session.user?.demo &&
+        state?.provider === "demo" &&
+        v.order.status === "open" && (
+          <Button
+            secondary
+            disabled={action.busy || !state.viable || !hasOwnShare || state.warnings.length > 0}
+            onPress={() =>
+              perform(() =>
+                post(`/orders/${v.order.id}/demo-payment-approvals`, {
+                  agreed: true,
+                  scheduleInOneMinute: true,
+                }),
+              )
+            }
+          >
+            Demo: approve sample buyers and schedule closure in one minute
+          </Button>
+        )}
       {state && !state.viable && v.order.status === "open" && (
         <Text style={styles.muted}>
-          The current member grocery budget does not yet cover the completion
-          reward and payment costs. Add funded purchases before closure; prices
-          will not be increased.
+          {shortfall > 0
+            ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
+            : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
+          If buyer claims still fall short at the deadline, the group will be
+          cancelled before anyone is charged.{" "}
+          {v.isOrganizer
+            ? `Buyers have claimed ${money(claimed)}. Aim for ${money(Math.max(0, target - claimed))} more in buyer groceries before closure. If the shares are all taken, reduce your own selection or add items so buyers can claim more.`
+            : "Buyers can claim more groceries before shares close."}
         </Text>
       )}
+      {v.isOrganizer && session.user?.demo && state?.provider === "demo" &&
+        v.order.status === "open" && !hasOwnShare && (
+          <Text style={styles.muted}>Choose your own share under My share before scheduling the demo.</Text>
+        )}
       {state?.instructions.map((i) => (
         <Text key={i.id} style={styles.muted}>
           {i.purpose === "takeover" ? "Additional shares" : "Approved purchase"}

@@ -75,7 +75,9 @@ export async function basketSnapshot(
     memberId,
     groceryCents,
   }));
-  const pricing = baskets.length ? priceGroup(baskets) : null;
+  const pricing = baskets.some((b) => b.groceryCents > 0)
+    ? priceGroup(baskets)
+    : null;
   const lines: BasketLine[] = [];
   for (const member of pricing?.members ?? []) {
     const mine = raw.filter((l) => l.memberId === member.memberId),

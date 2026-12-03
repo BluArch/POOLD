@@ -175,6 +175,48 @@ test("Phase D: lock, resolve shortfall, shop, pack, collect once, complete and r
     );
     const mayaProfile = (await call("/profile", "GET", undefined, t.maya)).body;
     assert.ok(mayaProfile.rating.count >= 1);
+    const reviewsUrl = "/organizers/demo-maya";
+    assert.equal((await call(reviewsUrl)).status, 401);
+    const reviews = await call(reviewsUrl, "GET", undefined, t.alex);
+    assert.equal(reviews.status, 200);
+    assert.equal(reviews.body.name, mayaProfile.name);
+    assert.deepEqual(reviews.body.rating, mayaProfile.rating);
+    assert.deepEqual(Object.keys(reviews.body).sort(), [
+      "hasMore",
+      "id",
+      "name",
+      "page",
+      "photo",
+      "rating",
+      "reviews",
+    ]);
+    const pickupReview = reviews.body.reviews.find(
+      (r: { comment: string }) => r.comment === "Smooth pickup",
+    );
+    assert.equal(pickupReview.stars, 5);
+    assert.ok(Number.isFinite(Date.parse(pickupReview.createdAt)));
+    assert.deepEqual(Object.keys(pickupReview).sort(), [
+      "comment",
+      "createdAt",
+      "stars",
+    ]);
+    await h.publish(await h.create(input, t.jordan), t.jordan);
+    const other = await call(
+      "/organizers/demo-jordan",
+      "GET",
+      undefined,
+      t.alex,
+    );
+    assert.equal(other.status, 200);
+    assert.ok(
+      !other.body.reviews.some(
+        (r: { comment: string }) => r.comment === "Smooth pickup",
+      ),
+    );
+    assert.equal(
+      (await call("/organizers/missing", "GET", undefined, t.alex)).status,
+      404,
+    );
     const profile = (await call("/profile", "GET", undefined, t.jordan)).body;
     assert.ok(profile.completed >= 1);
     assert.ok(

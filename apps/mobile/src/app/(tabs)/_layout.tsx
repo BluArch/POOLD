@@ -3,6 +3,7 @@ import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { listenForPush } from "../../push";
 import { Tabs, Redirect, useLocalSearchParams } from "expo-router";
+import type { TabsScreenOptions } from "expo-router/js-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { useSession } from "../../session";
 import { Text, View } from "react-native";
@@ -42,18 +43,22 @@ export default function TabsLayout() {
       />
     );
   const buying = role.role === "buying";
-  // Active tab: filled icon on a coloured pill, so it's obvious where you are.
-  const icon =
-    (name: "home" | "albums" | "notifications" | "person") =>
-    ({ focused }: { focused: boolean; color: unknown; size: number }) => (
+  const tab = (
+    title: string,
+    name: keyof typeof TOUR_IDS,
+  ): TabsScreenOptions => ({
+    title,
+    tabBarAccessibilityLabel: title,
+    tabBarLabel: ({ focused, color, position }) => (
       <TourTarget id={TOUR_IDS[name]}>
         <View
           style={{
-            width: 48,
-            height: 26,
-            borderRadius: 13,
+            flexDirection: position === "beside-icon" ? "row" : "column",
+            gap: position === "beside-icon" ? 6 : 0,
+            paddingHorizontal: 10,
+            paddingVertical: 3,
+            borderRadius: 16,
             alignItems: "center",
-            justifyContent: "center",
             backgroundColor: focused ? role.colors.tab : "transparent",
           }}
         >
@@ -61,10 +66,24 @@ export default function TabsLayout() {
             name={focused ? name : (`${name}-outline` as const)}
             size={20}
             color={focused ? P.ink : P.muted}
+            style={{ lineHeight: 20 }}
+            aria-hidden
           />
+          <Text
+            numberOfLines={1}
+            style={{
+              fontFamily: focused ? fonts.bold : fonts.medium,
+              fontSize: 10.5,
+              lineHeight: 14,
+              color,
+            }}
+          >
+            {title}
+          </Text>
         </View>
       </TourTarget>
-    );
+    ),
+  });
   // Each role gets its own tabs; the other role's tabs are hidden, not removed,
   // so links between them keep working.
   const only = (show: boolean) =>
@@ -92,65 +111,36 @@ export default function TabsLayout() {
             paddingTop: 4,
             paddingBottom: Math.max(6, bottom),
           },
-          tabBarLabel: ({ focused, color, children }) => (
-            <Text
-              style={{
-                fontFamily: focused ? fonts.bold : fonts.medium,
-                fontSize: 10.5,
-                lineHeight: 14,
-                color: typeof color === "string" ? color : P.muted,
-              }}
-            >
-              {children}
-            </Text>
-          ),
+          // The label renderer lays out the icon and text inside one highlight.
+          tabBarIcon: () => null,
+          tabBarIconStyle: { display: "none" },
           sceneStyle: { backgroundColor: P.kraft },
         }}
       >
         <Tabs.Screen
           name="community"
-          options={{ title: "Home", tabBarIcon: icon("home"), ...only(buying) }}
+          options={{ ...tab("Home", "home"), ...only(buying) }}
         />
         <Tabs.Screen
           name="hub"
-          options={{
-            title: "Home",
-            tabBarIcon: icon("home"),
-            ...only(!buying),
-          }}
+          options={{ ...tab("Home", "home"), ...only(!buying) }}
         />
         <Tabs.Screen
           name="my-orders"
-          options={{
-            title: "My groups",
-            tabBarIcon: icon("albums"),
-            ...only(buying),
-          }}
+          options={{ ...tab("My groups", "albums"), ...only(buying) }}
         />
         <Tabs.Screen
           name="organize"
-          options={{
-            title: "My groups",
-            tabBarIcon: icon("albums"),
-            ...only(!buying),
-          }}
+          options={{ ...tab("My groups", "albums"), ...only(!buying) }}
         />
-        <Tabs.Screen
-          name="updates"
-          options={{
-            title: "Updates",
-            tabBarIcon: icon("notifications"),
-          }}
-        />
-        <Tabs.Screen
-          name="account"
-          options={{ title: "Profile", tabBarIcon: icon("person") }}
-        />
+        <Tabs.Screen name="updates" options={tab("Updates", "notifications")} />
+        <Tabs.Screen name="account" options={tab("Profile", "person")} />
         {[
           "create",
           "start",
           "invite",
           "order/[id]",
+          "organizer/[id]",
           "requests",
           "claim/[id]",
           "pay/[id]",

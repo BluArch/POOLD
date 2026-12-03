@@ -11,6 +11,7 @@ import {
 import { styles } from "./ui";
 import { palette as P, type, deadlineLabel, shadow, brand } from "../theme";
 import { ItemIcon } from "./ItemIcon";
+import { OrganizerLink } from "./OrganizerLink";
 import { Badge, STATUS_TEXT } from "./Market";
 
 const day = (date: string) =>
@@ -102,51 +103,60 @@ export function OrderRow({
         ...shadow,
       }}
     >
+      <View style={[styles.between, { alignItems: "center" }]}>
+        <View style={[styles.row, { gap: 10, flex: 1 }]}>
+          <View
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor:
+                organize || byYou ? brand.greenSoft : brand.yellowSoft,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons
+              name={o.kind === "quick" ? "flash-outline" : "storefront-outline"}
+              size={18}
+              color={organize || byYou ? brand.greenDeep : P.ink}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[type.label, { fontSize: 13 }]} numberOfLines={1}>
+              {o.store}
+              {o.visibility === "private" ? " · Private" : ""}
+            </Text>
+            <Text style={[type.mono, { fontSize: 12 }]} numberOfLines={1}>
+              {organize ? (
+                "You organize"
+              ) : byYou ? (
+                o.myShares > 0 ? (
+                  `Organized by you · ${o.myShares} ${o.myShares === 1 ? "share" : "shares"} for you`
+                ) : (
+                  "Organized by you"
+                )
+              ) : (
+                <>
+                  by{" "}
+                  <OrganizerLink id={o.organizerId} name={o.organizerName}>
+                    {organizer}
+                  </OrganizerLink>
+                  {o.organizerRating &&
+                    ` · ★ ${o.organizerRating.average.toFixed(1)}`}
+                </>
+              )}
+            </Text>
+          </View>
+        </View>
+        <Badge tone={tone}>{badge}</Badge>
+      </View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Open ${o.name}`}
         onPress={open}
         style={({ pressed }) => ({ gap: 12, opacity: pressed ? 0.75 : 1 })}
       >
-        <View style={[styles.between, { alignItems: "center" }]}>
-          <View style={[styles.row, { gap: 10, flex: 1 }]}>
-            <View
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
-                backgroundColor:
-                  organize || byYou ? brand.greenSoft : brand.yellowSoft,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Ionicons
-                name={
-                  o.kind === "quick" ? "flash-outline" : "storefront-outline"
-                }
-                size={18}
-                color={organize || byYou ? brand.greenDeep : P.ink}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[type.label, { fontSize: 13 }]} numberOfLines={1}>
-                {o.store}
-                {o.visibility === "private" ? " · Private" : ""}
-              </Text>
-              <Text style={[type.mono, { fontSize: 12 }]} numberOfLines={1}>
-                {organize
-                  ? "You organize"
-                  : byYou
-                    ? o.myShares > 0
-                      ? `Organized by you · ${o.myShares} ${o.myShares === 1 ? "share" : "shares"} for you`
-                      : "Organized by you"
-                    : `by ${organizer}${o.organizerRating ? ` · ★ ${o.organizerRating.average.toFixed(1)}` : ""}`}
-              </Text>
-            </View>
-          </View>
-          <Badge tone={tone}>{badge}</Badge>
-        </View>
         <Text style={type.cardTitle} numberOfLines={2}>
           {o.name}
         </Text>

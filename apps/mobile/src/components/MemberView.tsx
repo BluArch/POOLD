@@ -26,10 +26,12 @@ import {
 } from "./ui";
 import { Collapsible } from "./Sections";
 import { ItemIcon } from "./ItemIcon";
+import { OrganizerLink } from "./OrganizerLink";
 import { RequestCard, RequestForm } from "./RequestList";
 
 import {
   estimateFor,
+  selectionFunding,
   ShareItemCard,
   ReceiptPanel,
   ReceiptLine,
@@ -56,6 +58,7 @@ export function MemberView({
   const full = o.memberCount >= o.maxMembers && !o.joined;
   const [looking, setLooking] = useState(browse && !hasShares);
 
+  if (v.deadlineCancellationReason) return <ItemsReadOnly items={v.items} />;
   if (canChange && (looking || full) && !hasShares)
     return <BrowseList view={v} full={full} onJoin={() => setLooking(false)} />;
 
@@ -181,9 +184,14 @@ function RateOrganizer({
   const first = v.order.organizerName.split(" ")[0];
   if (v.myRating !== null)
     return (
-      <View style={[styles.card, styles.row]}>
-        <Text style={[styles.text, { flex: 1 }]}>You rated {first}</Text>
-        <Stars value={v.myRating} />
+      <View style={styles.card}>
+        <View style={styles.between}>
+          <Text style={styles.text}>You rated {first}</Text>
+          <Stars value={v.myRating} />
+        </View>
+        <OrganizerLink id={v.order.organizerId} name={v.order.organizerName}>
+          {`Read ${first}’s reviews`}
+        </OrganizerLink>
       </View>
     );
   return (
@@ -193,10 +201,15 @@ function RateOrganizer({
       <View style={{ alignSelf: "stretch" }}>
         <Field
           label="Anything to add? (optional)"
+          maxLength={280}
           value={comment}
           onChangeText={setComment}
           placeholder="On time, well packed…"
         />
+        <Text style={styles.muted}>
+          Other buyers can read your rating and comment on {first}’s organizer
+          profile.
+        </Text>
       </View>
       <ErrorText message={a.error} />
       <View style={{ alignSelf: "stretch" }}>
@@ -515,6 +528,7 @@ function ShareChooser({
     0,
   );
   const changed = v.items.some((i) => (qty[i.id] ?? 0) !== i.mine);
+  const funding = selectionFunding(v, (id) => qty[id] ?? 0);
   const releasing = selected.length === 0;
   const fee = feeFor(total, v.isOrganizer);
   // Card setup and basket approval are separate from saving selections.
@@ -574,7 +588,7 @@ function ShareChooser({
           quantity={(id) => qty[id] ?? 0}
           total={total}
           fee={fee}
-          organizer={v.order.organizerName}
+          organizerFunding={funding}
           action={
             needsCard ? (
               <Button icon="card-outline" onPress={addCard}>
@@ -593,7 +607,7 @@ function ShareChooser({
                     : "Choose at least one share"}
               </Button>
             ) : (
-              <Button disabled={!changed} onPress={() => setConfirming(true)}>
+              <Button disabled={!changed || funding?.blocked} onPress={() => setConfirming(true)}>
                 {v.myClaims.length ? "Review changes" : "Continue"}
               </Button>
             )

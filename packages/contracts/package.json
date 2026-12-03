@@ -18,6 +18,12 @@
       "react-native": "./src/index.ts",
       "browser": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./funding": {
+      "types": "./dist/funding.d.ts",
+      "react-native": "./src/funding.ts",
+      "browser": "./src/funding.ts",
+      "default": "./dist/funding.js"
     }
   }
 }

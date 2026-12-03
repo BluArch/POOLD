@@ -1,7 +1,8 @@
 import { invalidateApprovals } from "./payments/engine.js";
 import { Router } from "express";
 import type { Pool } from "mysql2/promise";
-import { orderInput, itemInput } from "@poold/contracts";
+import { orderInput, itemInput, money } from "@poold/contracts";
+import { draftFunding } from "@poold/contracts/funding";
 import { z } from "zod";
 import { rows, first, execute, transaction } from "./db.js";
 import { notify, notifyMembers } from "./notifications.js";
@@ -185,6 +186,22 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
     const oid = await transaction(db, (c) => insertDraft(c, b, req.user!.id));
     res.status(201).json({ id: oid });
   });
+  r.delete("/orders/:id", async (req, res) => {
+    await transaction(db, async (c) => {
+      const o = await getOrder(
+        c,
+        req.params.id as string,
+        req.user!.id,
+        undefined,
+        true,
+      );
+      owner(o, req.user!.id);
+      if (o.status !== "draft")
+        fail(409, "NOT_DRAFT", "Only a draft can be deleted.");
+      await execute(c, "DELETE FROM orders WHERE id=?", [o.id]);
+    });
+    res.json({ ok: true });
+  });
   r.put("/orders/:id", async (req, res) => {
     const b = orderInput.parse(req.body);
     validateFuture(b);
@@ -318,9 +335,11 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
           "PAST_DEADLINE",
           "Edit the draft and choose new dates before publishing.",
         );
-      const its = await rows(c, "SELECT id FROM order_items WHERE order_id=?", [
-        o.id,
-      ]);
+      const its = await rows(
+        c,
+        "SELECT price_cents AS priceCents, pack_count AS packCount, shares_per_pack AS sharesPerPack, available FROM order_items WHERE order_id=?",
+        [o.id],
+      );
       if (!its.length || (o.kind === "quick" && its.length !== 1))
         fail(
           400,
@@ -328,6 +347,16 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
           "Add items before publishing. Quick splits need one item.",
         );
       await validateLinkedOrderOffers(c, o.id, new Date(o.purchase_at));
+      const plan = draftFunding(
+        its.filter((item) => item.available),
+        o.max_members,
+      );
+      if (plan.additionalCents > 0)
+        fail(
+          409,
+          "UNDERFUNDED_DRAFT",
+          `Add ${money(plan.additionalCents)} more in buyer groceries to publish. This group needs ${money(plan.targetCents)} in buyer groceries to cover the organizer reward and payment costs.`,
+        );
       await execute(
         c,
         "UPDATE orders SET status='open',published_at=UTC_TIMESTAMP(3) WHERE id=?",

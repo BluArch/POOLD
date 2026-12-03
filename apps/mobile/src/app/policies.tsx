@@ -81,7 +81,7 @@ const SECTIONS: Section[] = [
     title: "Ratings",
     points: [
       "After you pick up your bag, you can rate the organizer from 1 to 5 stars.",
-      "The average shows on their groups and their profile, so buyers can choose with confidence.",
+      "Tap an organizer’s name on a group to see their average rating and read pickup reviews, including any comments buyers chose to leave.",
     ],
   },
 ];

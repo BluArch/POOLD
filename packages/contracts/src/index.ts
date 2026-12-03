@@ -264,6 +264,15 @@ export interface OrderSummary {
   cadence: "once" | "weekly" | "monthly";
   revision: number;
 }
+export interface OrganizerProfile {
+  id: string;
+  name: string;
+  photo: string | null;
+  rating: User["rating"];
+  reviews: { stars: number; comment: string; createdAt: string }[];
+  page: number;
+  hasMore: boolean;
+}
 export interface Item {
   id: string;
   name: string;
@@ -404,6 +413,8 @@ export interface Payment {
 }
 export interface OrderView {
   paymentFundingStatus?: string;
+  /** Shared explanation recorded when the deadline passes without a fundable run. */
+  deadlineCancellationReason?: string;
   order: OrderSummary;
   items: Item[];
   myClaims: Claim[];
@@ -425,6 +436,8 @@ export interface OrderView {
   canRate: boolean;
 }
 export interface PayoutSummary {
+  /** Amount missing after markup and service fees are applied to reward and payment costs. */
+  fundingShortfallCents?: number;
   /** Minimum promised by this run's frozen reward policy. */
   rewardMinimumCents?: number;
   /** Held on buyers' cards, not charged yet. */
