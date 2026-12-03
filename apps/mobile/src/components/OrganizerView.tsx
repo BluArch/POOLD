@@ -1,4 +1,6 @@
 import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
+import { draftFunding } from "@poold/contracts/funding";
+import { DraftFundingNotice } from "./DraftFundingNotice";
 import React, { useEffect, useState } from "react";
 import { View, Text, Share, Pressable, Image } from "react-native";
 import * as ImagePicker from "expo-image-picker";
@@ -598,13 +600,14 @@ function DemoBuyers({
     <View style={[styles.note, { gap: 8 }]}>
       <Text style={styles.label}>Demo</Text>
       <Text style={styles.text}>
-        Have the other sample accounts fill the remaining shares in each pack.
+        Pick your own share first. Sample buyers can then claim every remaining
+        share across all listed packs.
       </Text>
       <ErrorText message={a.error} />
       <Button
         secondary
         icon="people-outline"
-        disabled={a.busy}
+        disabled={a.busy || !v.myClaims.some((c) => c.available && c.quantity > 0)}
         onPress={() =>
           void a.run(async () => {
             await post(`/orders/${v.order.id}/demo-buyers`, {});
@@ -745,7 +748,7 @@ function ShopStep({
           }
           blocker={
             v.paymentFundingStatus === "approval_needed" && shortfall > 0
-              ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs. Under More options, repeat the group as a new draft and have buyers claim a larger grocery basket.`
+              ? `Buyers claimed ${money(v.payouts?.groceryCents ?? 0)} in groceries. The markup and service fees fell ${money(shortfall)} short of covering the reward and payment costs. Repeat the list to pick a smaller share for yourself and give buyers a new deadline to claim the rest.`
               : v.paymentFundingStatus !== "funded"
                 ? "Check Group funding for the next step. Shopping opens once the grocery payout is confirmed."
                 : pending > 0
@@ -755,6 +758,11 @@ function ShopStep({
                     : undefined
           }
         />
+      )}
+      {!readOnly && o.status === "locked" && v.paymentFundingStatus === "approval_needed" && shortfall > 0 && (
+        <Collapsible title="Repeat with new shares" summary="Copy this list into a new draft">
+          <RepeatOrder orderId={o.id} />
+        </Collapsible>
       )}
       {!readOnly && shopping && (
         <>
@@ -1360,6 +1368,10 @@ function DraftReview({
   const o = v.order,
     a = useAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const funding = draftFunding(
+    v.items.filter((item) => item.available && !item.offerUnavailable),
+    o.maxMembers,
+  );
   if (confirmDelete)
     return (
       <View style={styles.note}>
@@ -1392,7 +1404,7 @@ function DraftReview({
   return (
     <>
       <View style={styles.note}>
-        <Text style={styles.h3}>Ready to publish?</Text>
+        <Text style={styles.h3}>Draft review</Text>
         <Text style={styles.muted}>
           {o.visibility === "private"
             ? "Only people with your link can join."
@@ -1429,9 +1441,10 @@ function DraftReview({
       >
         Edit draft
       </Button>
+      <DraftFundingNotice plan={funding} />
       <ErrorText message={a.error} />
       <Button
-        disabled={a.busy}
+        disabled={a.busy || funding.additionalCents > 0}
         onPress={() =>
           void a.run(async () => {
             await post(`/orders/${o.id}/publish`);

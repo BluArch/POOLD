@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { View, Text, Linking } from "react-native";
 import { router } from "expo-router";
 import { money, type OrderView, type PaymentWorkflow } from "@poold/contracts";
+import { draftFunding } from "@poold/contracts/funding";
 import { post } from "../api";
 import {
   Button,
@@ -50,6 +51,9 @@ export function PaymentWorkflowPanel({
   const state = resource.data,
     q = state?.quote;
   const shortfall = v.payouts?.fundingShortfallCents ?? 0;
+  const target = draftFunding([], v.order.maxMembers).targetCents;
+  const claimed = state?.organizer?.groceryCents ?? 0;
+  const hasOwnShare = v.myClaims.some((c) => c.available && c.quantity > 0);
   useEffect(() => {
     setAgreed(false);
     void resource.refresh();
@@ -345,7 +349,7 @@ export function PaymentWorkflowPanel({
         v.order.status === "open" && (
           <Button
             secondary
-            disabled={action.busy}
+            disabled={action.busy || !state.viable || !hasOwnShare || state.warnings.length > 0}
             onPress={() =>
               perform(() =>
                 post(`/orders/${v.order.id}/demo-payment-approvals`, {
@@ -363,9 +367,15 @@ export function PaymentWorkflowPanel({
           {shortfall > 0
             ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
             : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
-          Buyers can claim more groceries before shares close.
+          {v.isOrganizer
+            ? `Buyers have claimed ${money(claimed)}. Aim for ${money(Math.max(0, target - claimed))} more in buyer groceries before closure. If the shares are all taken, reduce your own selection or add items so buyers can claim more.`
+            : "Buyers can claim more groceries before shares close."}
         </Text>
       )}
+      {v.isOrganizer && session.user?.demo && state?.provider === "demo" &&
+        v.order.status === "open" && !hasOwnShare && (
+          <Text style={styles.muted}>Choose your own share under My share before scheduling the demo.</Text>
+        )}
       {state?.instructions.map((i) => (
         <Text key={i.id} style={styles.muted}>
           {i.purpose === "takeover" ? "Additional shares" : "Approved purchase"}

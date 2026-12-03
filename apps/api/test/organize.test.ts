@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { draftFunding } from "@poold/contracts/funding";
 import { execute } from "../src/db.js";
 import { setup, draft } from "./helpers.js";
 test("Phase B: drafts, validation, publish and private invite privacy", async () => {
@@ -79,6 +80,34 @@ test("Phase B: drafts, validation, publish and private invite privacy", async ()
         (o: any) => o.id === p,
       ),
     );
+  } finally {
+    await h.close();
+  }
+});
+
+test("an underfunded draft can be saved and edited, and publishes at the funding target", async () => {
+  const h = await setup();
+  try {
+    const input = draft({ kind: "quick", visibility: "private", maxMembers: 2 });
+    const { targetCents } = draftFunding([], input.maxMembers);
+    Object.assign(input.items[0], {
+      packCount: 2,
+      sharesPerPack: 1,
+      priceCents: targetCents - 1,
+    });
+    const id = await h.create(input);
+    const path = `/orders/${id}`;
+    const blocked = await h.call(path + "/publish", "POST", {}, h.tokens.maya);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error.code, "UNDERFUNDED_DRAFT");
+    assert.match(blocked.body.error.message, /Add \$0\.01 more in buyer groceries/);
+    const status = async () =>
+      (await h.call(path, "GET", undefined, h.tokens.maya)).body.order.status;
+    assert.equal(await status(), "draft");
+    input.items[0].priceCents++;
+    assert.equal((await h.call(path, "PUT", input, h.tokens.maya)).status, 200);
+    await h.publish(id);
+    assert.equal(await status(), "open");
   } finally {
     await h.close();
   }

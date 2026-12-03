@@ -62,7 +62,7 @@ test("hosted Costco selections create, suggest and filter groups in the local da
     ...picked,
     demoEstimate: picked.priceSource === "demo",
     shareUnits: 2,
-    packCount: 1,
+    packCount: 25,
     storage: "",
   });
   const group = await h.create(

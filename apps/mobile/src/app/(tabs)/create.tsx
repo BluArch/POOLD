@@ -9,6 +9,8 @@ import {
   PICKUP_PLACES,
 } from "@poold/contracts";
 import { api, post } from "../../api";
+import { draftFunding } from "@poold/contracts/funding";
+import { DraftFundingNotice } from "../../components/DraftFundingNotice";
 import {
   Screen,
   Field,
@@ -167,8 +169,13 @@ function DraftForm({ id }: { id?: string }) {
       ),
     );
   const outOfStock = items.filter((d) => d.outOfStock).length;
-  const problems = items.flatMap((d, n) =>
-    draftProblems(d).map((p) => `Item ${n + 1}: ${p}`),
+  const itemProblems = items.map(draftProblems);
+  const problems = itemProblems.flatMap((messages, n) =>
+    messages.map((p) => `Item ${n + 1}: ${p}`),
+  );
+  const funding = draftFunding(
+    items.filter((_, i) => !itemProblems[i].length).map(draftToInput),
+    max,
   );
 
   const save = () =>
@@ -223,7 +230,9 @@ function DraftForm({ id }: { id?: string }) {
   return (
     <Screen
       title={id ? "Edit draft" : "New group"}
-      subtitle={id ? undefined : "Save a draft, then publish when ready"}
+      subtitle={
+        id ? undefined : "Save a draft, then publish when the list covers the reward and fees."
+      }
       role="organizing"
       back
     >
@@ -404,6 +413,7 @@ function DraftForm({ id }: { id?: string }) {
       <ErrorText message={a.error} />
       <ScreenFooter>
         <View style={{ gap: 6 }}>
+          <DraftFundingNotice plan={funding} />
           <ErrorText message={a.error} />
           {outOfStock > 0 && (
             <Text

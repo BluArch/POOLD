@@ -2,7 +2,8 @@ import { invalidateApprovals } from "./payments/engine.js";
 import { demoBuyerIds } from "./demo-buyers.js";
 import { Router } from "express";
 import type { Pool } from "mysql2/promise";
-import { claimsInput } from "@poold/contracts";
+import { claimsInput, money } from "@poold/contracts";
+import { organizerClaimFunding } from "@poold/contracts/funding";
 import { first, rows, execute, transaction } from "./db.js";
 import { verified, publicUser } from "./auth.js";
 import { getOrder } from "./order-model.js";
@@ -39,8 +40,9 @@ export function claims(db: Pool) {
         );
       const its = await rows(
         c,
-        "SELECT * FROM order_items WHERE order_id=? FOR UPDATE",
-        [o.id],
+        `SELECT i.*, COALESCE((SELECT quantity FROM share_claims s WHERE s.item_id=i.id AND s.user_id=?),0) AS mine
+         FROM order_items i WHERE i.order_id=? FOR UPDATE`,
+        [req.user!.id, o.id],
       );
       const existing = await first(
         c,
@@ -104,6 +106,29 @@ export function claims(db: Pool) {
             "There are not enough shares left. Refresh your selection.",
           );
       }
+      if (positive && o.organizer_id === req.user!.id) {
+        const selected = new Map(
+          b.claims.map((claim) => [claim.itemId, claim.quantity]),
+        );
+        const plan = organizerClaimFunding(
+          its
+            .filter((i) => i.available && i.shortfall_decision !== "skip")
+            .map((i) => ({
+              priceCents: i.price_cents,
+              packCount: i.pack_count,
+              sharesPerPack: i.shares_per_pack,
+              mine: i.mine,
+              selected: selected.get(i.id) ?? 0,
+            })),
+          o.max_members,
+        );
+        if (plan.blocked)
+          fail(
+            409,
+            "ORGANIZER_SHARE_BUDGET",
+            `Leave ${money(plan.additionalCents)} more in groceries for buyers. Choose fewer shares for yourself or add items to the group.`,
+          );
+      }
       if (positive && !existing)
         await execute(
           c,
@@ -153,30 +178,56 @@ export function claims(db: Pool) {
       ]);
       if (!o || o.organizer_id !== req.user!.id)
         fail(404, "NOT_FOUND", "Group not found.");
-      if (o.status !== "open")
+      if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
         fail(409, "NOT_OPEN", "Sample buyers can only join an open group.");
-      const buyers = demoBuyerIds(o.organizer_id);
-      const its = await rows(
+      const members = await rows(
         c,
-        "SELECT i.*,COALESCE((SELECT SUM(quantity) FROM share_claims s WHERE s.item_id=i.id),0) AS claimed FROM order_items i WHERE i.order_id=? AND i.available=TRUE ORDER BY name",
+        "SELECT user_id FROM memberships WHERE order_id=?",
         [o.id],
       );
+      const joined = new Set(members.map((m) => m.user_id));
+      const samples = demoBuyerIds(o.organizer_id);
+      const buyers = [
+        ...samples.filter((id) => joined.has(id)),
+        ...samples
+          .filter((id) => !joined.has(id))
+          .slice(0, Math.max(0, o.max_members - joined.size)),
+      ];
+      if (!buyers.length)
+        fail(
+          409,
+          "GROUP_FULL",
+          "There is no room for a sample buyer in this group.",
+        );
+      const its = await rows(
+        c,
+        `SELECT i.*, COALESCE((SELECT SUM(quantity) FROM share_claims s WHERE s.item_id=i.id),0) AS claimed,
+         COALESCE((SELECT quantity FROM share_claims s WHERE s.item_id=i.id AND s.user_id=?),0) AS mine
+         FROM order_items i WHERE i.order_id=? AND i.available=TRUE AND i.shortfall_decision<>'skip' ORDER BY name,id`,
+        [o.organizer_id, o.id],
+      );
+      if (!its.some((i) => i.mine > 0))
+        fail(
+          409,
+          "ORGANIZER_SHARE",
+          "Choose your own share before filling the rest with sample buyers.",
+        );
       const add = new Map<string, Map<string, number>>();
       let turn = 0;
       for (const it of its) {
-        // Fill the pack that's started, or one whole pack if none is.
-        const claimed = Number(it.claimed);
-        const target = Math.min(
-          it.pack_count * it.shares_per_pack,
-          Math.max(1, Math.ceil(claimed / it.shares_per_pack)) *
-            it.shares_per_pack,
-        );
-        for (let n = claimed; n < target; n++) {
-          const who = buyers[turn++ % buyers.length];
+        const remaining =
+          it.pack_count * it.shares_per_pack - Number(it.claimed);
+        for (let n = 0; n < buyers.length; n++) {
+          const quantity =
+            Math.floor(remaining / buyers.length) +
+            Number(n < remaining % buyers.length);
+          if (quantity <= 0) continue;
+          const who = buyers[(turn + n) % buyers.length];
           const mine = add.get(who) ?? new Map<string, number>();
-          mine.set(it.id, (mine.get(it.id) ?? 0) + 1);
+          mine.set(it.id, quantity);
           add.set(who, mine);
         }
+        turn = (turn + remaining) % buyers.length;
       }
       if (!add.size) fail(409, "NOTHING_LEFT", "Every pack is already full.");
       for (const [who, lines] of add) {
@@ -200,6 +251,7 @@ export function claims(db: Pool) {
       await execute(c, "UPDATE orders SET revision=revision+1 WHERE id=?", [
         o.id,
       ]);
+      await invalidateApprovals(c, o.id);
     });
     res.json({ ok: true });
   });

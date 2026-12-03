@@ -5,6 +5,10 @@ import {
   cancelSupplement,
 } from "./supplements.js";
 import { Router } from "express";
+import { money } from "@poold/contracts";
+import { draftFunding } from "@poold/contracts/funding";
+import { closeProblem } from "../fulfillment.js";
+import { basketSnapshot } from "./baskets.js";
 import type { Pool } from "mysql2/promise";
 import { z } from "zod";
 import { verified } from "../auth.js";
@@ -458,7 +462,7 @@ export function paymentRoutes(db: Pool, production = false) {
     const deadline = await transaction(db, async (c) => {
       const o = await getOrder(c, oid, uid, undefined, true);
       owner(o, uid);
-      if (o.status !== "open")
+      if (o.status !== "open" || new Date(o.deadline).getTime() <= Date.now())
         fail(409, "GROUP_CLOSED", "Schedule the sample run before closure.");
       const buyers = await rows(
         c,
@@ -482,6 +486,20 @@ export function paymentRoutes(db: Pool, production = false) {
           "Sandbox provider cards cannot use simulated consent.",
         );
       if (body.scheduleInOneMinute) {
+        const problem = await closeProblem(c, o);
+        if (problem) fail(409, problem.code, problem.message);
+        const basket = await basketSnapshot(c, oid);
+        if (!basket.pricing?.formationMet) {
+          const claimed = basket.pricing?.budgetCents ?? 0;
+          const target = draftFunding([], o.max_members).targetCents;
+          fail(
+            409,
+            "UNDERFUNDED_CLAIMS",
+            `Buyers have claimed ${money(claimed)}. Have buyers claim ${money(Math.max(0, target - claimed))} more in groceries to reach the ${money(target)} planning target before scheduling closure.`,
+          );
+        }
+        if (basket.problems.length)
+          fail(409, "INCOMPLETE_PACKS", basket.problems.join(" "));
         o.deadline = new Date(Date.now() + 60000);
         o.revision = Number(o.revision) + 1;
         await execute(c, "UPDATE orders SET deadline=?,revision=? WHERE id=?", [

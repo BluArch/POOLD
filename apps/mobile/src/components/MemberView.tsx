@@ -30,6 +30,7 @@ import { RequestCard, RequestForm } from "./RequestList";
 
 import {
   estimateFor,
+  selectionFunding,
   ShareItemCard,
   ReceiptPanel,
   ReceiptLine,
@@ -515,6 +516,7 @@ function ShareChooser({
     0,
   );
   const changed = v.items.some((i) => (qty[i.id] ?? 0) !== i.mine);
+  const funding = selectionFunding(v, (id) => qty[id] ?? 0);
   const releasing = selected.length === 0;
   const fee = feeFor(total, v.isOrganizer);
   // Card setup and basket approval are separate from saving selections.
@@ -574,7 +576,7 @@ function ShareChooser({
           quantity={(id) => qty[id] ?? 0}
           total={total}
           fee={fee}
-          organizer={v.order.organizerName}
+          organizerFunding={funding}
           action={
             needsCard ? (
               <Button icon="card-outline" onPress={addCard}>
@@ -593,7 +595,7 @@ function ShareChooser({
                     : "Choose at least one share"}
               </Button>
             ) : (
-              <Button disabled={!changed} onPress={() => setConfirming(true)}>
+              <Button disabled={!changed || funding?.blocked} onPress={() => setConfirming(true)}>
                 {v.myClaims.length ? "Review changes" : "Continue"}
               </Button>
             )
