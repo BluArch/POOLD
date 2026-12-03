@@ -138,10 +138,12 @@ test("Phase E: idempotent concurrent jobs close deadlines and issue pickup remin
   const h = await setup();
   const { call, tokens: t } = h;
   try {
-    const id = await h.create();
+    const input = draft();
+    input.items[0].priceCents = 50000;
+    const id = await h.create(input);
     await h.publish(id);
     await h.claim(id, t.maya);
-    await h.claim(id, t.jordan);
+    await h.claim(id, t.jordan, 4);
     const now = new Date();
     await execute(
       h.db,

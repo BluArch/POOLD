@@ -404,6 +404,8 @@ export interface Payment {
 }
 export interface OrderView {
   paymentFundingStatus?: string;
+  /** Shared explanation recorded when the deadline passes without a fundable run. */
+  deadlineCancellationReason?: string;
   order: OrderSummary;
   items: Item[];
   myClaims: Claim[];

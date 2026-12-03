@@ -9,7 +9,6 @@ import {
   quoteFor,
   profile,
   invalidateApprovals,
-  prepareClose,
   cancelFunding,
   reconcileReductions,
   queuePayout,
@@ -102,10 +101,6 @@ export async function settleAll(
     await invalidateApprovals(db, o.id);
     await reconcileReductions(db, o, reason);
   }
-}
-export async function closeScheduledPayments(db: DB, o: any, now = new Date()) {
-  const order = await first(db, "SELECT * FROM orders WHERE id=?", [o.id]);
-  await prepareClose(db, order, now);
 }
 export async function releaseRemaining(db: DB, o: any) {
   await queuePayout(db, o, "completion_reward");

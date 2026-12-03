@@ -89,6 +89,15 @@ export function OrganizerView({
   useEffect(() => setViewing(Math.min(current, 2)), [current]);
 
   if (o.status === "draft") return <DraftReview view={v} refresh={refresh} />;
+  if (v.deadlineCancellationReason)
+    return (
+      <Collapsible
+        title="Repeat with new shares"
+        summary="Copy this list into a new draft"
+      >
+        <RepeatOrder orderId={o.id} />
+      </Collapsible>
+    );
   if (o.status === "cancelled")
     return (
       <>

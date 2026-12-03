@@ -4,6 +4,7 @@ import { setup, draft } from "./helpers.js";
 import { execute, first, rows } from "../src/db.js";
 import { runJobs } from "../src/jobs.js";
 import { runPaymentReconciliation } from "../src/payments/reconcile.js";
+import { basketSnapshot } from "../src/payments/baskets.js";
 async function group(h: Awaited<ReturnType<typeof setup>>) {
   const input = draft();
   input.items[0].priceCents = 50000;
@@ -14,7 +15,7 @@ async function group(h: Awaited<ReturnType<typeof setup>>) {
   await h.claim(oid, h.tokens.alex, 2);
   return oid;
 }
-test("an approved basket that cannot fund the run reports the shortfall at closure", async () => {
+test("an underfunded group cancels at its deadline and explains the shortfall to every member once", async () => {
   const h = await setup();
   try {
     const input = draft();
@@ -26,7 +27,15 @@ test("an approved basket that cannot fund the run reports the shortfall at closu
     await h.claim(id, jordan);
     await h.claim(id, maya);
     await h.approve(id, maya);
-    await runJobs(h.db, new Date(Date.parse(input.deadline) + 1));
+    const cutoff = new Date(Date.parse(input.deadline) + 1);
+    await runJobs(h.db, new Date(Date.parse(input.deadline) - 1));
+    assert.equal(
+      (await h.call(`/orders/${id}`, "GET", undefined, jordan)).body.order
+        .status,
+      "open",
+    );
+    await Promise.all([runJobs(h.db, cutoff), runJobs(h.db, cutoff)]);
+    await runJobs(h.db, cutoff);
 
     const { body: view } = await h.call(
       `/orders/${id}`,
@@ -34,8 +43,46 @@ test("an approved basket that cannot fund the run reports the shortfall at closu
       undefined,
       jordan,
     );
-    assert.equal(view.order.status, "locked");
-    assert.equal(view.paymentFundingStatus, "approval_needed");
+    assert.equal(view.order.status, "cancelled");
+    assert.equal(view.paymentFundingStatus, "cancelled");
+    assert.match(
+      view.deadlineCancellationReason,
+      /\$11\.66 in groceries by the deadline/,
+    );
+    assert.match(
+      view.deadlineCancellationReason,
+      /\$49\.72 short.*Nobody was charged/,
+    );
+    const buyer = await h.call(`/orders/${id}`, "GET", undefined, maya);
+    assert.equal(
+      buyer.body.deadlineCancellationReason,
+      view.deadlineCancellationReason,
+    );
+    for (const token of [jordan, maya]) {
+      const updates = (await h.call("/notifications", "GET", undefined, token))
+        .body;
+      assert.equal(
+        updates.filter(
+          (n: { orderId: string; message: string }) =>
+            n.orderId === id &&
+            n.message ===
+              `${input.name} was cancelled. ${view.deadlineCancellationReason}`,
+        ).length,
+        1,
+      );
+    }
+    const conflictingUpdates = await rows(
+      h.db,
+      "SELECT id FROM notifications WHERE order_id=? AND event_key IN (?,?,?,?)",
+      [
+        id,
+        `deadline-close:${id}`,
+        `payment-cancel:${id}`,
+        `approval-needed:${id}`,
+        `scheduled-close:${id}`,
+      ],
+    );
+    assert.deepEqual(conflictingUpdates, []);
     assert.equal(view.payouts.groceryCents, 1166);
     assert.equal(view.payouts.fundingShortfallCents, 4972);
     assert.equal(view.payouts.collectedCents, 0);
@@ -45,7 +92,24 @@ test("an approved basket that cannot fund the run reports the shortfall at closu
       undefined,
       maya,
     );
-    assert.equal(payment.body.approval, "approved");
+    assert.equal(payment.body.status, "cancelled");
+    assert.deepEqual(payment.body.issues, [view.deadlineCancellationReason]);
+    assert.deepEqual(
+      await rows(
+        h.db,
+        "SELECT id FROM payment_approvals WHERE order_id=? AND status='approved'",
+        [id],
+      ),
+      [],
+    );
+    assert.deepEqual(
+      await rows(
+        h.db,
+        "SELECT operation_key FROM funding_operations WHERE order_id=?",
+        [id],
+      ),
+      [],
+    );
     assert.equal(payment.body.viable, false);
     assert.deepEqual(payment.body.instructions, []);
     const start = await h.call(
@@ -54,7 +118,87 @@ test("an approved basket that cannot fund the run reports the shortfall at closu
       { status: "shopping" },
       jordan,
     );
-    assert.equal(start.body.error.code, "SHOPPING_NOT_FUNDED");
+    assert.equal(start.body.error.code, "INVALID_TRANSITION");
+  } finally {
+    await h.close();
+  }
+});
+
+test("closing from the organizer screen after the deadline also cancels zero buyer demand", async () => {
+  const h = await setup();
+  try {
+    const id = await h.create();
+    await h.publish(id);
+    await h.claim(id, h.tokens.maya);
+    await execute(
+      h.db,
+      "UPDATE orders SET deadline=UTC_TIMESTAMP(3) WHERE id=?",
+      [id],
+    );
+    const response = await h.call(
+      `/orders/${id}/status`,
+      "POST",
+      { status: "locked" },
+      h.tokens.maya,
+    );
+    assert.equal(response.status, 200);
+    const view = (
+      await h.call(`/orders/${id}`, "GET", undefined, h.tokens.maya)
+    ).body;
+    assert.equal(view.order.status, "cancelled");
+    assert.match(
+      view.deadlineCancellationReason,
+      /\$0\.00.*Nobody was charged/,
+    );
+    assert.deepEqual(
+      await rows(
+        h.db,
+        "SELECT id FROM notifications WHERE order_id=? AND event_key=?",
+        [id, `status:${id}:locked`],
+      ),
+      [],
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("unfunded deadlines and older unpaid locked runs are not recorded as organizer no-shows when the worker is late", async () => {
+  const h = await setup();
+  try {
+    const input = draft();
+    const open = await h.create(input);
+    const locked = await h.create(input);
+    for (const id of [open, locked]) {
+      await h.publish(id);
+      await h.claim(id, h.tokens.maya);
+      await h.claim(id, h.tokens.jordan);
+    }
+    const snapshot = await basketSnapshot(h.db, locked);
+    await execute(h.db, "UPDATE orders SET status='locked' WHERE id=?", [
+      locked,
+    ]);
+    await execute(
+      h.db,
+      `INSERT INTO funding_batches(order_id,provider,status,snapshot,retry_until,takeover_until)
+      VALUES(?,'demo','approval_needed',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())`,
+      [locked, JSON.stringify(snapshot)],
+    );
+    await runJobs(h.db, new Date(Date.parse(input.pickupEnd) + 25 * 3600000));
+    for (const id of [open, locked]) {
+      const view = (
+        await h.call(`/orders/${id}`, "GET", undefined, h.tokens.jordan)
+      ).body;
+      assert.equal(view.order.status, "cancelled");
+      assert.match(
+        view.deadlineCancellationReason,
+        /short of covering the organizer reward/,
+      );
+      assert.deepEqual(
+        await rows(h.db, "SELECT id FROM no_shows WHERE order_id=?", [id]),
+        [],
+      );
+    }
   } finally {
     await h.close();
   }

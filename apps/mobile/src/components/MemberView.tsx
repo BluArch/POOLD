@@ -57,6 +57,7 @@ export function MemberView({
   const full = o.memberCount >= o.maxMembers && !o.joined;
   const [looking, setLooking] = useState(browse && !hasShares);
 
+  if (v.deadlineCancellationReason) return <ItemsReadOnly items={v.items} />;
   if (canChange && (looking || full) && !hasShares)
     return <BrowseList view={v} full={full} onJoin={() => setLooking(false)} />;
 

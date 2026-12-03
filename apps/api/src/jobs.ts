@@ -2,11 +2,9 @@ import { runPaymentReconciliation } from "./payments/reconcile.js";
 import type { Pool } from "mysql2/promise";
 import { transaction, rows, first, execute } from "./db.js";
 import { notifyMembers } from "./notifications.js";
-import {
-  settleAll,
-  closeScheduledPayments,
-  releaseRemaining,
-} from "./payments.js";
+import { settleAll, releaseRemaining } from "./payments.js";
+import { prepareClose } from "./payments/engine.js";
+import { basketSnapshot } from "./payments/baskets.js";
 import { markNoShow, GRACE_MS, closeProblem } from "./fulfillment.js";
 export async function runJobs(db: Pool, now = new Date()) {
   const candidates = await rows(
@@ -36,9 +34,34 @@ export async function runJobs(db: Pool, now = new Date()) {
         }
       };
       const graceOver = time > new Date(o.pickup_end).getTime() + GRACE_MS;
+      // Resolve older unpaid runs before sending reminders or assigning no-shows.
+      if (
+        o.status === "locked" &&
+        deadline <= time &&
+        (await first(
+          c,
+          `SELECT order_id FROM funding_batches WHERE order_id=? AND status='approval_needed'
+         AND COALESCE(snapshot->>'$.pricing.formationMet', 'false')='false'`,
+          [o.id],
+        ))
+      ) {
+        await prepareClose(c, o, now);
+        events++;
+        return;
+      }
       // Organizer no-show: never got to pickup by the end of the grace period.
       // Cancel, refund everyone, and record it against the organizer.
-      if (["open", "locked", "shopping"].includes(o.status) && graceOver) {
+      // A delayed first tick must not count insufficient buyer demand as an organizer no-show.
+      const missedUnderfundedDeadline =
+        graceOver &&
+        o.status === "open" &&
+        deadline <= time &&
+        !(await basketSnapshot(c, o.id)).pricing?.formationMet;
+      if (
+        ["open", "locked", "shopping"].includes(o.status) &&
+        graceOver &&
+        !missedUnderfundedDeadline
+      ) {
         await execute(c, "UPDATE orders SET status='cancelled' WHERE id=?", [
           o.id,
         ]);
@@ -74,24 +97,12 @@ export async function runJobs(db: Pool, now = new Date()) {
       }
       if (o.status === "open" && deadline <= time) {
         // Freeze the scheduled purchase; only current approvals can create charges.
-        const problem = await closeProblem(c, o);
-        if (problem) {
-          await execute(c, "UPDATE orders SET status='cancelled' WHERE id=?", [
-            o.id,
-          ]);
-          await settleAll(c, o, "the group was cancelled", true);
-          await once(
-            `deadline-cancel:${o.id}`,
-            problem.code === "NO_BUYERS"
-              ? `${o.name} was cancelled: nobody else joined before the deadline. Nothing was charged.`
-              : `${o.name} was cancelled: the organizer didn’t add their own shares. Nothing was charged.`,
-          );
+        const problem = await closeProblem(c, o, { needBuyers: false });
+        const outcome = await prepareClose(c, o, now, !!problem);
+        if (outcome === "cancelled") {
+          events++;
           return;
         }
-        await execute(c, "UPDATE orders SET status='locked' WHERE id=?", [
-          o.id,
-        ]);
-        await closeScheduledPayments(c, o, now);
         await once(
           `deadline-close:${o.id}`,
           `${o.name}: the deadline passed. Shares are closed. Current approved baskets are collected before grocery funding; payment action may be required.`,

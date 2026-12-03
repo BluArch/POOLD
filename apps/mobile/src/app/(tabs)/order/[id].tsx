@@ -90,10 +90,21 @@ export default function Order() {
       {v && o && (
         <>
           <View style={[styles.card, { gap: 12 }]}>
-            <Info icon="location-outline">{o.pickupLocation}</Info>
-            <Info icon="time-outline">
-              {`Pickup ${when(o.pickupAt)} – ${new Date(o.pickupEnd).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })}`}
-            </Info>
+            {v.deadlineCancellationReason ? (
+              <>
+                <Text style={styles.h2}>Cancelled at the deadline</Text>
+                <Text accessibilityLiveRegion="polite" style={styles.text}>
+                  {v.deadlineCancellationReason}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Info icon="location-outline">{o.pickupLocation}</Info>
+                <Info icon="time-outline">
+                  {`Pickup ${when(o.pickupAt)} – ${new Date(o.pickupEnd).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" })}`}
+                </Info>
+              </>
+            )}
             <Info icon="people-outline">
               {`${o.memberCount} of ${o.maxMembers} joined`}
             </Info>

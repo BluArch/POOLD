@@ -367,6 +367,8 @@ export function PaymentWorkflowPanel({
           {shortfall > 0
             ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
             : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
+          If buyer claims still fall short at the deadline, the group will be
+          cancelled before anyone is charged.{" "}
           {v.isOrganizer
             ? `Buyers have claimed ${money(claimed)}. Aim for ${money(Math.max(0, target - claimed))} more in buyer groceries before closure. If the shares are all taken, reduce your own selection or add items so buyers can claim more.`
             : "Buyers can claim more groceries before shares close."}

@@ -92,8 +92,11 @@ export function fulfillment(db: Pool) {
         fail(409, "INVALID_TRANSITION", "Follow the order steps in sequence.");
       // Scheduled closure freezes current approvals; charging/funding run outside this transaction.
       if (status === "locked") {
+        const now = new Date();
         const problem = await closeProblem(c, o, { needBuyers: false });
-        if (problem) fail(409, problem.code, problem.message);
+        if (problem && new Date(o.deadline) > now)
+          fail(409, problem.code, problem.message);
+        if ((await prepareClose(c, o, now, !!problem)) === "cancelled") return;
       }
       if (
         status === "ready" &&
@@ -197,8 +200,12 @@ export function fulfillment(db: Pool) {
           "PICKUPS_INCOMPLETE",
           "Confirm every required collection before completing the order.",
         );
-      await execute(c, "UPDATE orders SET status=? WHERE id=?", [status, o.id]);
-      if (status === "locked") await prepareClose(c, o);
+      if (status !== "locked") {
+        await execute(c, "UPDATE orders SET status=? WHERE id=?", [
+          status,
+          o.id,
+        ]);
+      }
       if (status === "completed") await releaseRemaining(c, o);
       if (status === "cancelled")
         await settleAll(c, o, "the group was cancelled", true);

@@ -267,11 +267,14 @@ export async function orderView(
   );
   const funding = await first(
     db,
-    "SELECT status FROM funding_batches WHERE order_id=?",
+    "SELECT status, snapshot->>'$.cancellationReason' AS cancellationReason FROM funding_batches WHERE order_id=?",
     [o.id],
   );
   return {
     paymentFundingStatus: funding?.status,
+    ...(o.status === "cancelled" && funding?.cancellationReason
+      ? { deadlineCancellationReason: funding.cancellationReason }
+      : {}),
     order: await summary(db, o, uid),
     items,
     myClaims,
