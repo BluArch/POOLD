@@ -140,6 +140,7 @@ export default function TabsLayout() {
           "start",
           "invite",
           "order/[id]",
+          "organizer/[id]",
           "requests",
           "claim/[id]",
           "pay/[id]",

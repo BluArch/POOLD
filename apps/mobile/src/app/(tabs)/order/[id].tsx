@@ -14,6 +14,7 @@ import { Badge, StatusTrack, STATUS_TEXT } from "../../../components/Market";
 import { palette as P, type, deadlineLabel } from "../../../theme";
 import { Segmented } from "../../../components/Sections";
 import { MemberView } from "../../../components/MemberView";
+import { OrganizerLink } from "../../../components/OrganizerLink";
 import { OrganizerView } from "../../../components/OrganizerView";
 import { useRole } from "../../../role";
 
@@ -58,9 +59,16 @@ export default function Order() {
     <Screen
       title={o?.name ?? "Group"}
       subtitle={
-        o
-          ? `${o.store} · by ${o.organizerName}${o.organizerRating ? ` · ★ ${o.organizerRating.average.toFixed(1)} (${o.organizerRating.count})` : ""}`
-          : undefined
+        o && (
+          <>
+            {o.store} · by{" "}
+            <OrganizerLink id={o.organizerId} name={o.organizerName}>
+              {o.organizerName}
+            </OrganizerLink>
+            {o.organizerRating &&
+              ` · ★ ${o.organizerRating.average.toFixed(1)} (${o.organizerRating.count})`}
+          </>
+        )
       }
       role={showOrganizer ? "organizing" : "buying"}
       stamp={

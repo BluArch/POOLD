@@ -26,6 +26,7 @@ import {
 } from "./ui";
 import { Collapsible } from "./Sections";
 import { ItemIcon } from "./ItemIcon";
+import { OrganizerLink } from "./OrganizerLink";
 import { RequestCard, RequestForm } from "./RequestList";
 
 import {
@@ -183,9 +184,14 @@ function RateOrganizer({
   const first = v.order.organizerName.split(" ")[0];
   if (v.myRating !== null)
     return (
-      <View style={[styles.card, styles.row]}>
-        <Text style={[styles.text, { flex: 1 }]}>You rated {first}</Text>
-        <Stars value={v.myRating} />
+      <View style={styles.card}>
+        <View style={styles.between}>
+          <Text style={styles.text}>You rated {first}</Text>
+          <Stars value={v.myRating} />
+        </View>
+        <OrganizerLink id={v.order.organizerId} name={v.order.organizerName}>
+          {`Read ${first}’s reviews`}
+        </OrganizerLink>
       </View>
     );
   return (
@@ -195,10 +201,15 @@ function RateOrganizer({
       <View style={{ alignSelf: "stretch" }}>
         <Field
           label="Anything to add? (optional)"
+          maxLength={280}
           value={comment}
           onChangeText={setComment}
           placeholder="On time, well packed…"
         />
+        <Text style={styles.muted}>
+          Other buyers can read your rating and comment on {first}’s organizer
+          profile.
+        </Text>
       </View>
       <ErrorText message={a.error} />
       <View style={{ alignSelf: "stretch" }}>

@@ -16,8 +16,9 @@ import {
   forgotPasswordInput,
   resetPasswordInput,
   type User,
+  type OrganizerProfile,
 } from "@poold/contracts";
-import { first, execute } from "./db.js";
+import { first, rows, execute, iso } from "./db.js";
 import { organizerRating } from "./order-model.js";
 import { fail } from "./errors.js";
 import { id, token, hash, passwordHash, passwordMatches } from "./security.js";
@@ -290,6 +291,43 @@ export function auth(
     res.json({ ok: true });
   });
   router.get("/profile", requireUser, (req, res) => res.json(req.user));
+  router.get("/organizers/:id", verified, async (req, res) => {
+    const page = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(2147483647)
+      .default(1)
+      .parse(req.query.page);
+    const organizer = await first(
+      db,
+      `SELECT u.id, u.name, u.photo FROM users u WHERE u.id=?
+       AND (u.id=? OR EXISTS(SELECT 1 FROM orders o WHERE o.organizer_id=u.id AND o.status<>'draft'))`,
+      [req.params.id, req.user!.id],
+    );
+    if (!organizer) fail(404, "NOT_FOUND", "Organizer profile not found.");
+    const pageSize = 20;
+    const reviews = await rows(
+      db,
+      `SELECT stars, comment, created_at FROM ratings WHERE organizer_id=?
+       ORDER BY created_at DESC, order_id, buyer_id LIMIT ? OFFSET ?`,
+      [organizer.id, pageSize + 1, (page - 1) * pageSize],
+    );
+    const profile: OrganizerProfile = {
+      id: organizer.id,
+      name: organizer.name,
+      photo: organizer.photo,
+      rating: await organizerRating(db, organizer.id),
+      reviews: reviews.slice(0, pageSize).map((r) => ({
+        stars: Number(r.stars),
+        comment: r.comment,
+        createdAt: iso(r.created_at),
+      })),
+      page,
+      hasMore: reviews.length > pageSize,
+    };
+    res.json(profile);
+  });
   router.patch("/profile", requireUser, async (req, res) => {
     const b = profileInput.parse(req.body);
     await execute(db, "UPDATE users SET name=?,photo=? WHERE id=?", [

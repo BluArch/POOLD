@@ -18,6 +18,7 @@ Errors have `{ "error": { "code": "CAPACITY", "message": "...", "details": [] } 
 | POST | `/auth/logout` | Revokes the current session |
 | POST | `/auth/demo` | Demo mode only; `{userId,native?}` accepts `demo-maya` or `demo-jordan`; Maya opens on the buyer side and Jordan on the organizer side |
 | GET/PATCH | `/profile` | Own profile; PATCH `{name,photo}` where photo is a small PNG/JPEG/WebP data URL or null |
+| GET | `/organizers/:id?page=1` | Verified accounts can read an organizer’s display name, photo, overall rating and buyer reviews. Returns up to 20 ratings, newest first, with stars, optional comment, date and a `hasMore` flag. |
 
 Sessions expire after 7 days. Passwords use salted scrypt; session tokens are hashed; email codes are stored as keyed HMACs bound to the account and challenge. Public user objects expose only the authenticated user's email. Organizer packing views contain display names, photos, verification badges and completed-order counts, never member emails or collection codes.
 

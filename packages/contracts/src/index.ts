@@ -264,6 +264,15 @@ export interface OrderSummary {
   cadence: "once" | "weekly" | "monthly";
   revision: number;
 }
+export interface OrganizerProfile {
+  id: string;
+  name: string;
+  photo: string | null;
+  rating: User["rating"];
+  reviews: { stars: number; comment: string; createdAt: string }[];
+  page: number;
+  hasMore: boolean;
+}
 export interface Item {
   id: string;
   name: string;

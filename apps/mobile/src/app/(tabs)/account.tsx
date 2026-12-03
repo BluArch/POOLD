@@ -19,6 +19,7 @@ import {
 import { palette as P, type } from "../../theme";
 import { useRole } from "../../role";
 import { useTour } from "../../components/Tour";
+import { OrganizerLink } from "../../components/OrganizerLink";
 import { setPref } from "../../storage";
 type DevMail = { to: string; subject: string; text: string; createdAt: string };
 export default function Account() {
@@ -105,9 +106,13 @@ export default function Account() {
             r.data?.rating ? `★ ${r.data.rating.average.toFixed(1)}` : "New"
           }
           detail={
-            r.data?.rating
-              ? `${r.data.rating.count} rating${r.data.rating.count === 1 ? "" : "s"}`
-              : "No ratings yet"
+            r.data && (
+              <OrganizerLink id={r.data.id} name={r.data.name}>
+                {r.data.rating
+                  ? `Read ${r.data.rating.count} ${r.data.rating.count === 1 ? "review" : "reviews"}`
+                  : "View reviews"}
+              </OrganizerLink>
+            )
           }
         />
         <StatTile
@@ -283,7 +288,7 @@ function StatTile({
 }: {
   label: string;
   value: string;
-  detail: string;
+  detail: React.ReactNode;
 }) {
   return (
     <View style={[styles.card, { flex: 1, gap: 2, padding: 12 }]}>
