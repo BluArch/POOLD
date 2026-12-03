@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { itemFromUnits } from "@poold/contracts";
+import { CATALOG, itemFromUnits, type Item } from "@poold/contracts";
 import { database, execute, first } from "../src/db.js";
 import { refreshCostcoLangford, refreshCostcoSubcategories } from "../src/refresh-costco-langford.js";
 import { costcoBreadcrumb } from "../src/costco-breadcrumb.js";
@@ -257,7 +257,7 @@ test("branch catalogue search and linked item snapshots reject stale or cross-br
   }
 });
 
-test("Costco online reference prices prefill a manual estimate and only buyers see markup", async () => {
+test("Costco online estimates retain the report benchmark through claims and payment preview", async () => {
   const s = await setup();
   const source = randomUUID(),
     product = randomUUID(),
@@ -273,7 +273,7 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
     await execute(
       s.db,
       `INSERT INTO catalogue_products(id,source_id,source_product_id,name,source_category,category,pack_label,unit,pack_units,unit_detail)
-      VALUES(?,?,'TEST-REF-8827199','Fixture air spray','Household','Household','4 cans','can',4,'250 g each')`,
+      VALUES(?,?,'8827199','Febreze Air Refresher, Variety Pack, 4-count','Household','Household','4 cans','can',4,'250 g each')`,
       [product, source],
     );
     await execute(
@@ -284,7 +284,7 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
     );
 
     const page = await s.call(
-      `/catalogue/products?retailerId=costco&locationId=${locationId}&query=TEST-REF-8827199`,
+      `/catalogue/products?retailerId=costco&locationId=${locationId}&query=8827199`,
     );
     assert.equal(page.status, 200);
     const [picked] = page.body.items;
@@ -299,6 +299,7 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
       category: picked.category,
       unit: picked.unit,
       packUnits: picked.packUnits,
+      unitDetail: picked.unitDetail,
       shareUnits: 1,
       priceCents: picked.priceCents,
       packCount: 25,
@@ -314,6 +315,9 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
       s.tokens.maya,
     );
     assert.equal(invalidLink.status, 409);
+    // A hosted catalogue pick may have no corresponding local catalogue row.
+    await execute(s.db, "DELETE FROM store_offers WHERE id=?", [offer]);
+    await execute(s.db, "DELETE FROM catalogue_products WHERE id=?", [product]);
 
     const id = await s.create(body);
     await s.publish(id);
@@ -332,6 +336,19 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
     assert.equal(organizer.body.items[0].priceCents, 1699);
     assert.equal(organizer.body.items[0].shareEstimateCents, 425);
     assert.equal(buyer.body.items[0].shareEstimateCents, 489);
+    assert.equal(buyer.body.items[0].retailBenchmarkPackCents, 2201.797101);
+
+    await s.claim(id, s.tokens.jordan, 2);
+    const { body: payment } = await s.call(
+      `/orders/${id}/payment-status`,
+      "GET",
+      undefined,
+      s.tokens.jordan,
+    );
+    const [line] = payment.quote.lines;
+    assert.equal(line.groceryCents + line.markupCents, 978);
+    assert.equal(line.serviceFeeCents, 49);
+
   } finally {
     await s.close();
     const db = database(process.env.TEST_DATABASE_URL);
@@ -342,6 +359,54 @@ test("Costco online reference prices prefill a manual estimate and only buyers s
     } finally {
       await db.end();
     }
+  }
+});
+
+test("legacy Costco packs use report prices only when the saved pack matches", async () => {
+  const s = await setup();
+  try {
+    const items = ["dove-16", "sensodyne-4", "ziploc-sandwich-4"].map((key) =>
+      itemFromUnits({
+        ...CATALOG.find((item) => item.key === key)!,
+        catalogKey: key,
+        shareUnits: 1,
+        packCount: 1,
+      }),
+    );
+    const restockId = await s.create(draft({ items }));
+    const { body } = await s.call(
+      `/orders/${restockId}`,
+      "GET",
+      undefined,
+      s.tokens.maya,
+    );
+    assert.deepEqual(
+      Object.fromEntries(
+        body.items.map((item: Item) => [
+          item.catalogKey,
+          item.retailBenchmarkPackCents,
+        ]),
+      ),
+      {
+        "dove-16": null,
+        "sensodyne-4": 3215.777778,
+        "ziploc-sandwich-4": 3404,
+      },
+    );
+
+    const product = CATALOG.find((item) => item.key === "sensodyne-4")!;
+    const differentSize = itemFromUnits({
+      ...product,
+      catalogKey: product.key,
+      unitDetail: "100 mL each",
+      shareUnits: 1,
+      packCount: 1,
+    });
+    const id = await s.create(draft({ items: [differentSize] }));
+    const changed = await s.call(`/orders/${id}`, "GET", undefined, s.tokens.maya);
+    assert.equal(changed.body.items[0].retailBenchmarkPackCents, null);
+  } finally {
+    await s.close();
   }
 });
 

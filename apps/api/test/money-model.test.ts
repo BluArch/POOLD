@@ -8,6 +8,7 @@ import {
 } from "@poold/contracts";
 
 test("money model: 15% markup, 5% fee, reward of max($50, 10%)", () => {
+  assert.equal(withMarkup(850), 978); // Round a half-cent of markup up.
   // The break-even example: $333.05 of groceries.
   const shares = withMarkup(BREAK_EVEN_CENTS);
   assert.equal(shares + feeFor(shares), 40216); // members pay $402.16

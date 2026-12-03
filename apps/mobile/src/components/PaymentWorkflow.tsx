@@ -14,7 +14,7 @@ import {
   when,
 } from "./ui";
 import { QuantityStepper } from "./Sections";
-import { ReceiptLine } from "./Receipt";
+import { basketSavings, ReceiptLine, ReceiptSavings } from "./Receipt";
 import { useSession } from "../session";
 const LABELS: Record<string, string> = {
   approval_needed: "Approval needed",
@@ -101,6 +101,16 @@ export function PaymentWorkflowPanel({
             cost={money(q.groceryCents)}
           />
           <ReceiptLine name="Goods markup (15%)" cost={money(q.markupCents)} />
+          <ReceiptSavings
+            summary={basketSavings(
+              v.items,
+              q.lines.map((line) => ({
+                itemId: line.itemId,
+                quantity: line.quantity,
+                goodsCents: line.groceryCents + line.markupCents,
+              })),
+            )}
+          />
           <ReceiptLine
             name="Service fee (5% of marked-up goods)"
             cost={money(q.serviceFeeCents)}

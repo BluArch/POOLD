@@ -29,6 +29,69 @@ export function selectionFunding(view: OrderView, quantity: (id: string) => numb
     view.order.maxMembers,
   );
 }
+
+export interface SavingsSummary {
+  savingsCents: number;
+  comparedShares: number;
+  selectedShares: number;
+}
+
+export function basketSavings(
+  items: Item[],
+  lines: { itemId: string; quantity: number; goodsCents: number }[],
+): SavingsSummary {
+  let savings = 0;
+  let comparedShares = 0;
+  let selectedShares = 0;
+  const itemsById = new Map(items.map((item) => [item.id, item]));
+  for (const { itemId, quantity, goodsCents } of lines) {
+    const item = itemsById.get(itemId);
+    if (!item?.available || item.shortfallDecision === "skip" || quantity <= 0)
+      continue;
+    selectedShares += quantity;
+    if (item.retailBenchmarkPackCents == null) continue;
+    comparedShares += quantity;
+    const equivalentRetailCost =
+      (item.retailBenchmarkPackCents * quantity) / item.sharesPerPack;
+    savings += equivalentRetailCost - goodsCents;
+  }
+  return {
+    savingsCents: Math.sign(savings) * Math.round(Math.abs(savings)),
+    comparedShares,
+    selectedShares,
+  };
+}
+
+export function ReceiptSavings({ summary }: { summary?: SavingsSummary }) {
+  if (!summary?.selectedShares) return null;
+  const { savingsCents, comparedShares, selectedShares } = summary;
+  if (!comparedShares)
+    return (
+      <Text style={styles.muted}>Retailer comparison unavailable for these shares.</Text>
+    );
+  const amount = money(Math.abs(savingsCents));
+  return (
+    <View style={{ gap: 2 }} accessibilityLiveRegion="polite">
+      <View style={[styles.between, { gap: 8 }]}>
+        <Text style={[styles.label, { flex: 1 }]}>
+          {savingsCents < 0 ? "Estimated extra cost" : "Estimated savings"}{" "}
+          before service fee
+        </Text>
+        {savingsCents > 0 ? (
+          <Badge tone="good">{amount}</Badge>
+        ) : (
+          <Text style={styles.label}>{amount}</Text>
+        )}
+      </View>
+      <Text style={styles.muted}>
+        {comparedShares === selectedShares
+          ? "Compared with the November 2026 retailer average."
+          : `November 2026 retailer comparison covers ${comparedShares} of ${selectedShares} shares.`}
+      </Text>
+    </View>
+  );
+}
+
 export function ReceiptLine({
   name,
   category,
@@ -64,9 +127,10 @@ export function ShareItemCard({
     total = i.packCount * i.sharesPerPack,
     left = Math.max(0, total - others - quantity);
   const saving =
-    i.referenceShareCents !== null &&
-    i.referenceShareCents > i.shareEstimateCents
-      ? i.referenceShareCents - i.shareEstimateCents
+    !organizer && i.available && i.retailBenchmarkPackCents != null
+      ? Math.round(
+          i.retailBenchmarkPackCents / i.sharesPerPack - i.shareEstimateCents,
+        )
       : 0;
   return (
     <View style={[styles.card, { gap: 12, opacity: i.available ? 1 : 0.55 }]}>
@@ -122,6 +186,7 @@ export function ReceiptPanel({
   total,
   fee = 0,
   organizerFunding,
+  savings,
   action,
   children,
 }: {
@@ -130,6 +195,7 @@ export function ReceiptPanel({
   total: number;
   fee?: number;
   organizerFunding: ReturnType<typeof selectionFunding>;
+  savings?: SavingsSummary;
   action: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -166,6 +232,7 @@ export function ReceiptPanel({
             : `Your selection leaves about ${money(organizerFunding.buyerCents)} for buyers to claim. The group target is ${money(organizerFunding.targetCents)}.`}
         </Text>
       )}
+      <ReceiptSavings summary={savings} />
       {children}
       {action}
     </View>

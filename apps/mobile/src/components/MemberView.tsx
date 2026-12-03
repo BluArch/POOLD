@@ -30,11 +30,14 @@ import { OrganizerLink } from "./OrganizerLink";
 import { RequestCard, RequestForm } from "./RequestList";
 
 import {
+  type SavingsSummary,
+  basketSavings,
   estimateFor,
   selectionFunding,
   ShareItemCard,
   ReceiptPanel,
   ReceiptLine,
+  ReceiptSavings,
 } from "./Receipt";
 import { Badge, Chip, ChipRow } from "./Market";
 import { palette as P, type, brand } from "../theme";
@@ -523,10 +526,13 @@ function ShareChooser({
 
   const categories = ["All", ...new Set(v.items.map((i) => i.category))];
   const selected = v.items.filter((i) => (qty[i.id] ?? 0) > 0);
-  const total = selected.reduce(
-    (n, i) => n + estimateFor(i, qty[i.id], v.isOrganizer),
-    0,
-  );
+  const lines = selected.map((i) => ({
+    itemId: i.id,
+    quantity: qty[i.id],
+    goodsCents: estimateFor(i, qty[i.id], v.isOrganizer),
+  }));
+  const total = lines.reduce((n, line) => n + line.goodsCents, 0);
+  const savings = v.isOrganizer ? undefined : basketSavings(selected, lines);
   const changed = v.items.some((i) => (qty[i.id] ?? 0) !== i.mine);
   const funding = selectionFunding(v, (id) => qty[id] ?? 0);
   const releasing = selected.length === 0;
@@ -589,6 +595,7 @@ function ShareChooser({
           total={total}
           fee={fee}
           organizerFunding={funding}
+          savings={savings}
           action={
             needsCard ? (
               <Button icon="card-outline" onPress={addCard}>
@@ -630,6 +637,7 @@ function ShareChooser({
         view={v}
         shares={selected.reduce((n, i) => n + (qty[i.id] ?? 0), 0)}
         total={total + fee}
+        savings={savings}
         card={card.data ?? null}
         attending={attending}
         onAttending={setAttending}
@@ -651,6 +659,7 @@ function ConfirmPickup({
   view: v,
   shares,
   total,
+  savings,
   card,
   attending,
   onAttending,
@@ -663,6 +672,7 @@ function ConfirmPickup({
   view: OrderView;
   shares: number;
   total: number;
+  savings?: SavingsSummary;
   card: SavedCard | null;
   attending: boolean;
   onAttending: (v: boolean) => void;
@@ -765,6 +775,7 @@ function ConfirmPickup({
             </Text>
             <Text style={type.total}>{money(total)}</Text>
           </View>
+          <ReceiptSavings summary={savings} />
           <Text style={[type.mono, { fontSize: 12 }]}>
             {v.isOrganizer
               ? "You pay for your share at the store. Nothing is charged in the app."

@@ -16,6 +16,7 @@ import {
   ScreenFooter,
 } from "../../../components/ui";
 import {
+  basketSavings,
   ShareItemCard,
   ReceiptPanel,
   ReceiptLine,
@@ -46,10 +47,13 @@ export default function Claim() {
   const quantity = (id: string) => Number(quantities[id] || 0);
   const funding = v ? selectionFunding(v, quantity) : null;
   const selections = v?.items.filter((i) => Number(quantities[i.id]) > 0) ?? [];
-  const estimate = selections.reduce(
-    (n, i) => n + estimateFor(i, quantity(i.id), v?.isOrganizer),
-    0,
-  );
+  const lines = selections.map((i) => ({
+    itemId: i.id,
+    quantity: quantity(i.id),
+    goodsCents: estimateFor(i, quantity(i.id), v?.isOrganizer),
+  }));
+  const estimate = lines.reduce((n, line) => n + line.goodsCents, 0);
+  const savings = v?.isOrganizer ? undefined : basketSavings(selections, lines);
   const save = () =>
     a.run(async () => {
       await api(`/orders/${id}/claims${suffix}`, {
@@ -140,6 +144,7 @@ export default function Claim() {
               quantity={quantity}
               total={estimate}
               organizerFunding={funding}
+              savings={savings}
               action={
                 <View style={{ gap: 8 }}>
                   {review ? (

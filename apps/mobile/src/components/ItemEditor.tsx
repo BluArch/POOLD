@@ -578,8 +578,7 @@ export function ItemEditor({
                 ? "Costco.ca price estimate. Check the warehouse price and availability"
                 : d.priceSource === "retailer"
                   ? "branch price estimate"
-                  : "older catalogue estimate"}{" "}
-            · savings not verified
+                  : "older catalogue estimate"}
           </Text>
         </View>
       ) : (

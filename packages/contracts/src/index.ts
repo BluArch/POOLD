@@ -164,7 +164,7 @@ export const shareCost = (
   );
 /** What a buyer pays for shares that cost this much at Costco (before the fee). */
 export const withMarkup = (costCents: number) =>
-  Math.round(costCents * (1 + MARKUP_RATE));
+  Math.round((costCents * (100 + MARKUP_RATE * 100)) / 100);
 /** The organizer's reward for a run with this much of buyers' groceries. */
 export const organizerReward = (groceryCents: number) =>
   groceryCents > 0
@@ -303,6 +303,8 @@ export interface Item {
   packUnits: number | null;
   shareUnits: number | null;
   catalogKey: string | null;
+  /** Report's average retailer cost for the same quantity as one full pack, in fractional CAD cents. */
+  retailBenchmarkPackCents?: number | null;
   offerId: string | null;
   offerRevision: number | null;
   priceSource?: "legacy" | "manual" | "demo" | "retailer";
@@ -1010,6 +1012,8 @@ export interface PaymentWorkflow {
       itemId: string;
       name: string;
       quantity: number;
+      groceryCents: number;
+      markupCents: number;
       totalCents: number;
     }[];
   };

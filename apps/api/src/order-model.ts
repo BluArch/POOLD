@@ -14,6 +14,7 @@ import { first, rows, execute, iso } from "./db.js";
 import { fail } from "./errors.js";
 import { hash, id, token } from "./security.js";
 import { resolveItems, validateLocation } from "./catalogue.js";
+import { costcoRetailBenchmark } from "./costco-retail-benchmarks.js";
 export async function getOrder(
   db: DB,
   oid: string,
@@ -126,10 +127,18 @@ export async function orderView(
   const its = await rows(
     db,
     `SELECT i.*,COALESCE((SELECT SUM(quantity) FROM share_claims c WHERE c.item_id=i.id),0) AS claimed,COALESCE((SELECT quantity FROM share_claims c WHERE c.item_id=i.id AND c.user_id=?),0) AS mine,
-    COALESCE(so.availability='unavailable',FALSE) AS offer_unavailable
-    FROM order_items i LEFT JOIN store_offers so ON so.id=i.offer_id WHERE i.order_id=? ORDER BY i.name`,
+    COALESCE(so.availability='unavailable',FALSE) AS offer_unavailable,
+    CASE WHEN s.retailer_id='costco' AND s.access_method='costco-online-reference'
+      THEN p.source_product_id END AS benchmark_sku
+    FROM order_items i LEFT JOIN store_offers so ON so.id=i.offer_id
+    LEFT JOIN catalogue_products p ON p.id=i.catalogue_product_id
+    LEFT JOIN catalogue_sources s ON s.id=p.source_id
+    WHERE i.order_id=? ORDER BY i.name`,
     [uid, o.id],
   );
+  const costcoOrder =
+    o.retailer_id === "costco" ||
+    (!o.retailer_id && o.store === "Costco");
   const items: Item[] = its.map((i) => {
     const claimed = Number(i.claimed),
       packs = Math.ceil(claimed / i.shares_per_pack);
@@ -163,6 +172,18 @@ export async function orderView(
       packUnits: i.pack_units ?? null,
       shareUnits: i.share_units ?? null,
       catalogKey: i.catalog_key ?? null,
+      retailBenchmarkPackCents:
+        costcoOrder && i.price_source !== "demo"
+          ? costcoRetailBenchmark(
+              {
+                name: i.name,
+                unit: i.unit,
+                packUnits: i.pack_units,
+                packLabel: i.pack_label,
+              },
+              i.benchmark_sku,
+            )
+          : null,
       offerId: i.offer_id ?? null,
       offerRevision:
         i.offer_revision === null ? null : Number(i.offer_revision),
