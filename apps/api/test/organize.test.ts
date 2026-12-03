@@ -84,6 +84,40 @@ test("Phase B: drafts, validation, publish and private invite privacy", async ()
   }
 });
 
+test("organizers can delete their saved drafts, including expired drafts", async () => {
+  const h = await setup();
+  const { call, tokens } = h;
+  try {
+    const id = await h.create();
+    const path = `/orders/${id}`;
+    await execute(
+      h.db,
+      "UPDATE orders SET deadline=UTC_TIMESTAMP(3) WHERE id=?",
+      [id],
+    );
+    assert.equal((await call(path, "DELETE")).status, 401);
+    const remove = (token: string) => call(path, "DELETE", undefined, token);
+    assert.equal((await remove(tokens.jordan)).status, 404);
+    assert.equal((await remove(tokens.maya)).status, 200);
+    assert.equal((await call(path, "GET", undefined, tokens.maya)).status, 404);
+    const list = await call(
+      "/orders?scope=organizing", "GET", undefined, tokens.maya,
+    );
+    assert.equal(list.status, 200);
+    assert.ok(!list.body.some((group: { id: string }) => group.id === id));
+
+    const publishedId = await h.create();
+    await h.publish(publishedId);
+    const published = `/orders/${publishedId}`;
+    const rejected = await call(published, "DELETE", undefined, tokens.maya);
+    assert.equal(rejected.status, 409);
+    assert.equal(rejected.body.error.code, "NOT_DRAFT");
+    assert.equal((await call(published, "GET", undefined, tokens.maya)).status, 200);
+  } finally {
+    await h.close();
+  }
+});
+
 test("Receipt previews: ordered first four available items and unchanged full legacy preview", async () => {
   const h = await setup();
   try {

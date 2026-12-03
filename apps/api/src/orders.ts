@@ -185,6 +185,22 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
     const oid = await transaction(db, (c) => insertDraft(c, b, req.user!.id));
     res.status(201).json({ id: oid });
   });
+  r.delete("/orders/:id", async (req, res) => {
+    await transaction(db, async (c) => {
+      const o = await getOrder(
+        c,
+        req.params.id as string,
+        req.user!.id,
+        undefined,
+        true,
+      );
+      owner(o, req.user!.id);
+      if (o.status !== "draft")
+        fail(409, "NOT_DRAFT", "Only a draft can be deleted.");
+      await execute(c, "DELETE FROM orders WHERE id=?", [o.id]);
+    });
+    res.json({ ok: true });
+  });
   r.put("/orders/:id", async (req, res) => {
     const b = orderInput.parse(req.body);
     validateFuture(b);

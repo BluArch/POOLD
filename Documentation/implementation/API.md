@@ -29,6 +29,7 @@ Sessions expire after 7 days. Passwords use salted scrypt; session tokens are ha
 | POST | `/orders` | `OrderInput`; creates draft, never publishes implicitly; `{id}` |
 | GET | `/orders/:id` | `OrderView`; optional `?invite=...`; private draft is organizer-only |
 | PUT | `/orders/:id` | Complete `OrderInput`; organizer draft edits only |
+| DELETE | `/orders/:id` | Organizer permanently deletes their unpublished draft and its items |
 | POST | `/orders/:id/publish` | Organizer review action, with future deadline and valid items |
 | POST | `/orders/:id/invite` | `{email}`; in-app invitation for existing user, email link for new user |
 | PUT | `/orders/:id/claims` | `{revision,attending,claims:[{itemId,quantity}]}`; replaces own selection atomically; optional invite query for first private claim |

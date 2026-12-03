@@ -1356,6 +1356,36 @@ function DraftReview({
 }) {
   const o = v.order,
     a = useAction();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  if (confirmDelete)
+    return (
+      <View style={styles.note}>
+        <Text style={styles.h3}>Delete “{o.name}”?</Text>
+        <Text style={styles.muted}>
+          This permanently deletes the draft and its items.
+        </Text>
+        <ErrorText message={a.error} />
+        <Button
+          secondary
+          disabled={a.busy}
+          onPress={() => setConfirmDelete(false)}
+        >
+          Keep draft
+        </Button>
+        <Button
+          danger
+          disabled={a.busy}
+          onPress={() =>
+            void a.run(async () => {
+              await api(`/orders/${o.id}`, { method: "DELETE" });
+              router.replace("/(tabs)/organize");
+            })
+          }
+        >
+          {a.busy ? "Deleting…" : "Delete draft"}
+        </Button>
+      </View>
+    );
   return (
     <>
       <View style={styles.note}>
@@ -1407,6 +1437,14 @@ function DraftReview({
         }
       >
         Publish group
+      </Button>
+      <Button
+        secondary
+        danger
+        disabled={a.busy}
+        onPress={() => setConfirmDelete(true)}
+      >
+        Delete draft
       </Button>
     </>
   );
