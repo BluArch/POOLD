@@ -330,22 +330,25 @@ export function PaymentWorkflowPanel({
           )}
         </>
       )}
-      {v.isOrganizer && session.user?.demo && v.order.status === "open" && (
-        <Button
-          secondary
-          disabled={action.busy}
-          onPress={() =>
-            perform(() =>
-              post(`/orders/${v.order.id}/demo-payment-approvals`, {
-                agreed: true,
-                scheduleInOneMinute: true,
-              }),
-            )
-          }
-        >
-          Demo: approve sample buyers and schedule closure in one minute
-        </Button>
-      )}
+      {v.isOrganizer &&
+        session.user?.demo &&
+        state?.provider === "demo" &&
+        v.order.status === "open" && (
+          <Button
+            secondary
+            disabled={action.busy}
+            onPress={() =>
+              perform(() =>
+                post(`/orders/${v.order.id}/demo-payment-approvals`, {
+                  agreed: true,
+                  scheduleInOneMinute: true,
+                }),
+              )
+            }
+          >
+            Demo: approve sample buyers and schedule closure in one minute
+          </Button>
+        )}
       {state && !state.viable && v.order.status === "open" && (
         <Text style={styles.muted}>
           The current member grocery budget does not yet cover the completion

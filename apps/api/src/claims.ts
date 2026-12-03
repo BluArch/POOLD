@@ -1,4 +1,5 @@
 import { invalidateApprovals } from "./payments/engine.js";
+import { demoBuyerIds } from "./demo-buyers.js";
 import { Router } from "express";
 import type { Pool } from "mysql2/promise";
 import { claimsInput } from "@poold/contracts";
@@ -140,7 +141,7 @@ export function claims(db: Pool) {
   });
 
   /**
-   * Demo only: sample buyers (Jordan, Alex, Priya) fill up the packs in a
+   * Demo only: the other sample accounts fill up the packs in a
    * demo account's open group, so one account can show a whole run.
    */
   r.post("/orders/:id/demo-buyers", verified, async (req, res) => {
@@ -154,7 +155,7 @@ export function claims(db: Pool) {
         fail(404, "NOT_FOUND", "Group not found.");
       if (o.status !== "open")
         fail(409, "NOT_OPEN", "Sample buyers can only join an open group.");
-      const buyers = ["demo-jordan", "demo-alex", "demo-priya"];
+      const buyers = demoBuyerIds(o.organizer_id);
       const its = await rows(
         c,
         "SELECT i.*,COALESCE((SELECT SUM(quantity) FROM share_claims s WHERE s.item_id=i.id),0) AS claimed FROM order_items i WHERE i.order_id=? AND i.available=TRUE ORDER BY name",

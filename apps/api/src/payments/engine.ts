@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Pool } from "mysql2/promise";
+import type { Pool, PoolConnection } from "mysql2/promise";
 import { first, rows, execute, transaction, type DB } from "../db.js";
 import { id } from "../security.js";
 import { fail } from "../errors.js";
@@ -80,89 +80,87 @@ export async function quoteFor(db: DB, o: any, uid: string) {
   };
 }
 export async function approveBasket(
-  db: Pool,
+  c: PoolConnection,
   oid: string,
   uid: string,
   hash: string,
   amount: number,
   now = new Date(),
 ) {
-  return transaction(db, async (c) => {
-    const o = await first(c, "SELECT * FROM orders WHERE id=? FOR UPDATE", [
+  const o = await first(c, "SELECT * FROM orders WHERE id=? FOR UPDATE", [
+    oid,
+  ]);
+  if (!o || !["open", "locked"].includes(o.status))
+    fail(409, "GROUP_CLOSED", "This group cannot accept basket approval.");
+  const batch = await first(
+    c,
+    "SELECT * FROM funding_batches WHERE order_id=?",
+    [oid],
+  );
+  if (
+    o.status === "locked" &&
+    (!batch ||
+      batch.status !== "approval_needed" ||
+      new Date(batch.retry_until) <= now)
+  )
+    fail(
+      409,
+      "GROUP_CLOSED",
+      "Only the frozen unpaid basket can be approved during approval recovery.",
+    );
+  if (o.status === "open" && new Date(o.deadline) <= now)
+    fail(
+      409,
+      "GROUP_CLOSED",
+      "Wait for closure finalization before recovering approval.",
+    );
+  const q = await quoteFor(c, o, uid);
+  if (!q.mine) fail(409, "EMPTY_BASKET", "Select shares before approving.");
+  if (!q.profile?.ready)
+    fail(409, "CARD_REQUIRED", "Save a payment method first.");
+  if (q.fingerprint !== hash || q.mine.totalCents !== amount)
+    fail(
+      409,
+      "QUOTE_CHANGED",
+      "Review the current itemized total and schedule again.",
+    );
+  if (q.profile.provider === "stripe_test") {
+    const connected = await first(
+      c,
+      "SELECT * FROM connected_accounts WHERE organizer_id=?",
+      [o.organizer_id],
+    );
+    if (!connected?.payouts_enabled || !connected.instant_eligible)
+      fail(
+        409,
+        "ORGANIZER_NOT_READY",
+        "The organizer must finish sandbox payout onboarding first.",
+      );
+  }
+  const same = await first(
+    c,
+    "SELECT id FROM payment_approvals WHERE order_id=? AND member_id=? AND fingerprint=? AND status='approved'",
+    [oid, uid, hash],
+  );
+  if (same) return { id: same.id, status: "approved" };
+  await invalidateApprovals(c, oid, uid);
+  const aid = id();
+  await execute(
+    c,
+    "INSERT INTO payment_approvals(id,order_id,member_id,fingerprint,snapshot) VALUES(?,?,?,?,?)",
+    [
+      aid,
       oid,
-    ]);
-    if (!o || !["open", "locked"].includes(o.status))
-      fail(409, "GROUP_CLOSED", "This group cannot accept basket approval.");
-    const batch = await first(
-      c,
-      "SELECT * FROM funding_batches WHERE order_id=?",
-      [oid],
-    );
-    if (
-      o.status === "locked" &&
-      (!batch ||
-        batch.status !== "approval_needed" ||
-        new Date(batch.retry_until) <= now)
-    )
-      fail(
-        409,
-        "GROUP_CLOSED",
-        "Only the frozen unpaid basket can be approved during approval recovery.",
-      );
-    if (o.status === "open" && new Date(o.deadline) <= now)
-      fail(
-        409,
-        "GROUP_CLOSED",
-        "Wait for closure finalization before recovering approval.",
-      );
-    const q = await quoteFor(c, o, uid);
-    if (!q.mine) fail(409, "EMPTY_BASKET", "Select shares before approving.");
-    if (!q.profile?.ready)
-      fail(409, "CARD_REQUIRED", "Save a payment method first.");
-    if (q.fingerprint !== hash || q.mine.totalCents !== amount)
-      fail(
-        409,
-        "QUOTE_CHANGED",
-        "Review the current itemized total and schedule again.",
-      );
-    if (q.profile.provider === "stripe_test") {
-      const connected = await first(
-        c,
-        "SELECT * FROM connected_accounts WHERE organizer_id=?",
-        [o.organizer_id],
-      );
-      if (!connected?.payouts_enabled || !connected.instant_eligible)
-        fail(
-          409,
-          "ORGANIZER_NOT_READY",
-          "The organizer must finish sandbox payout onboarding first.",
-        );
-    }
-    const same = await first(
-      c,
-      "SELECT id FROM payment_approvals WHERE order_id=? AND member_id=? AND fingerprint=? AND status='approved'",
-      [oid, uid, hash],
-    );
-    if (same) return { id: same.id, status: "approved" };
-    await invalidateApprovals(c, oid, uid);
-    const aid = id();
-    await execute(
-      c,
-      "INSERT INTO payment_approvals(id,order_id,member_id,fingerprint,snapshot) VALUES(?,?,?,?,?)",
-      [
-        aid,
-        oid,
-        uid,
-        hash,
-        JSON.stringify({
-          ...q.details,
-          approvedAt: now.toISOString(),
-          consentVersion: "scheduled-basket-v1",
-        }),
-      ],
-    );
-    return { id: aid, status: "approved" };
-  });
+      uid,
+      hash,
+      JSON.stringify({
+        ...q.details,
+        approvedAt: now.toISOString(),
+        consentVersion: "scheduled-basket-v1",
+      }),
+    ],
+  );
+  return { id: aid, status: "approved" };
 }
 export async function enqueue(
   db: DB,

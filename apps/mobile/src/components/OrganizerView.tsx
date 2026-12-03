@@ -598,8 +598,7 @@ function DemoBuyers({
     <View style={[styles.note, { gap: 8 }]}>
       <Text style={styles.label}>Demo</Text>
       <Text style={styles.text}>
-        Have the sample buyers (Jordan, Alex and Priya) fill up the packs, so
-        you can run the whole group from this one account.
+        Have the other sample accounts fill the remaining shares in each pack.
       </Text>
       <ErrorText message={a.error} />
       <Button
