@@ -53,9 +53,13 @@ export async function getOrder(
     );
   // Early Costco groups stored only the store name. Resolve the catalogue for
   // their detail screen and subsequent item/suggestion validation together.
-  if (!o.retailer_id && !o.location_id && o.store.trim().toLowerCase() === "costco") {
-    const branch = await first(db,
-      "SELECT id FROM store_locations WHERE retailer_id='costco' AND source_id='256' AND active=TRUE",
+  const savedStore = o.store.trim();
+  if (!o.retailer_id && !o.location_id && /^costco(?:$| · )/i.test(savedStore)) {
+    const branch = await first(
+      db,
+      `SELECT id FROM store_locations WHERE retailer_id='costco' AND active=TRUE
+       AND ((LOWER(?)='costco' AND source_id='256') OR CONCAT('Costco · ',name)=?)`,
+      [savedStore, savedStore],
     );
     if (branch) return { ...o, retailer_id: "costco", location_id: branch.id };
   }

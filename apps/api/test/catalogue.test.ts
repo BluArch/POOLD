@@ -349,6 +349,21 @@ test("Costco online estimates retain the report benchmark through claims and pay
     assert.equal(line.groceryCents + line.markupCents, 978);
     assert.equal(line.serviceFeeCents, 49);
 
+    // Older repeated lists retained the branch label but lost both IDs.
+    await execute(s.db, "UPDATE orders SET retailer_id=NULL,location_id=NULL WHERE id=?", [id]);
+    const legacy = await s.call(`/orders/${id}`, "GET", undefined, s.tokens.jordan);
+    assert.equal(legacy.body.items[0].retailBenchmarkPackCents, 2201.797101);
+    assert.equal(legacy.body.order.locationId, locationId);
+    const repeat = await s.call(`/orders/${id}/repeat`, "POST", draft(), s.tokens.maya);
+    assert.equal(repeat.status, 201, JSON.stringify(repeat.body));
+    s.ids.push(repeat.body.id);
+    const saved = await first(s.db, "SELECT retailer_id,location_id FROM orders WHERE id=?", [repeat.body.id]);
+    assert.equal(saved?.retailer_id, "costco");
+    assert.equal(saved?.location_id, locationId);
+    await s.publish(repeat.body.id);
+    const copy = await s.call(`/orders/${repeat.body.id}`, "GET", undefined, s.tokens.jordan);
+    assert.equal(copy.body.items[0].retailBenchmarkPackCents, 2201.797101);
+
   } finally {
     await s.close();
     const db = database(process.env.TEST_DATABASE_URL);

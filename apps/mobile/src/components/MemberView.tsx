@@ -125,6 +125,7 @@ export function MemberView({
 function PickedUp({ view: v }: { view: OrderView }) {
   const o = v.order,
     m = v.mine!;
+  const collectedClaims = v.myClaims.filter((claim) => claim.available);
   return (
     <View
       style={[
@@ -157,21 +158,31 @@ function PickedUp({ view: v }: { view: OrderView }) {
         {when(m.collectedAt!)}). Enjoy your groceries!
       </Text>
       <View style={{ alignSelf: "stretch", gap: 8, marginTop: 6 }}>
-        {v.myClaims
-          .filter((c) => c.available)
-          .map((c) => (
-            <ReceiptLine
-              key={c.itemId}
-              name={`${c.name} ×${c.quantity}`}
-              category={v.items.find((i) => i.id === c.itemId)?.category}
-              cost={money(c.estimateCents)}
-            />
-          ))}
+        {collectedClaims.map((c) => (
+          <ReceiptLine
+            key={c.itemId}
+            name={`${c.name} ×${c.quantity}`}
+            category={v.items.find((i) => i.id === c.itemId)?.category}
+            cost={money(c.estimateCents)}
+          />
+        ))}
         {!v.isOrganizer && (
-          <View style={styles.between}>
-            <Text style={type.mono}>Paid</Text>
-            <Text style={type.label}>{money(m.paidCents)}</Text>
-          </View>
+          <>
+            <ReceiptSavings
+              summary={basketSavings(
+                v.items,
+                collectedClaims.map((claim) => ({
+                  itemId: claim.itemId,
+                  quantity: claim.quantity,
+                  goodsCents: claim.estimateCents,
+                })),
+              )}
+            />
+            <View style={styles.between}>
+              <Text style={type.mono}>Paid</Text>
+              <Text style={type.label}>{money(m.paidCents)}</Text>
+            </View>
+          </>
         )}
       </View>
       {o.status === "completed" && <Badge tone="good">Group complete</Badge>}

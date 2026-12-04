@@ -623,9 +623,18 @@ export function fulfillment(db: Pool) {
       const its = await rows(c, "SELECT * FROM order_items WHERE order_id=?", [
         o.id,
       ]);
+      // A retired branch can still be repeated as a draft using its saved store name.
+      const branch = o.location_id && await first(
+        c,
+        `SELECT l.id,l.retailer_id FROM store_locations l JOIN retailers r ON r.id=l.retailer_id
+         WHERE l.id=? AND l.retailer_id=? AND l.active=TRUE AND r.active=TRUE`,
+        [o.location_id, o.retailer_id],
+      );
       const input = orderInput.parse({
         name: o.name,
         store: o.store,
+        retailerId: branch?.retailer_id ?? null,
+        locationId: branch?.id ?? null,
         kind: o.kind,
         visibility: o.visibility,
         maxMembers: o.max_members,
@@ -650,6 +659,7 @@ export function fulfillment(db: Pool) {
           packUnits: i.pack_units,
           shareUnits: i.share_units,
           catalogKey: i.catalog_key,
+          ...(i.price_source === "demo" && { demoEstimate: true }),
         })),
       });
       if (Date.parse(input.deadline) <= Date.now())
