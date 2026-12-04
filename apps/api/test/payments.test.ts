@@ -1,7 +1,47 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setup } from "./helpers.js";
+import { setup, draft } from "./helpers.js";
 import { execute } from "../src/db.js";
+
+test("profile earnings include older rewards once and show the latest five privately", async () => {
+  const h = await setup();
+  const { alex, jordan } = h.tokens;
+  const earnings = async (auth: string) =>
+    (await h.call("/profile", "GET", undefined, auth)).body.organizerEarnings;
+  try {
+    const before = await earnings(alex);
+    const other = await earnings(jordan);
+    const groups: string[] = [];
+    for (let day = 1; day <= 6; day++) {
+      const group = await h.create(draft({ name: `Reward run ${day}` }), alex);
+      groups.push(group);
+      await execute(
+        h.db,
+        `INSERT INTO payouts(id,order_id,kind,amount_cents,created_at)
+         VALUES(UUID(),?,'fees',1000,DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ? DAY))`,
+        [group, day],
+      );
+    }
+    // For a group present in both systems, prefer the confirmed completion reward.
+    await execute(
+      h.db,
+      `INSERT INTO funding_payouts(order_id,purpose,status,amount_cents,cost_cents,confirmed_at) VALUES
+      (?,'completion_reward','paid',5000,100,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 7 DAY)),
+      (?,'completion_reward','in_transit',5000,100,NULL),
+      (?,'grocery','paid',30000,100,UTC_TIMESTAMP(3))`,
+      [groups[0], groups[1], groups[2]],
+    );
+    const profile = await earnings(alex);
+    assert.equal(profile.totalCents, before.totalCents + 10000);
+    assert.deepEqual(
+      profile.recent.map((p: { orderId: string }) => p.orderId),
+      [groups[0], groups[5], groups[4], groups[3], groups[2]],
+    );
+    assert.deepEqual(await earnings(jordan), other);
+  } finally {
+    await h.close();
+  }
+});
 
 test("the scheduled cutoff applies with or without personal shares and buyers need a card to join", async () => {
   const h = await setup();

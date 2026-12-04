@@ -224,6 +224,17 @@ export interface User {
   /** When set, you can't join new groups until this time. */
   blockedUntil: string | null;
 }
+export interface AccountProfile extends User {
+  organizerEarnings: {
+    totalCents: number;
+    recent: {
+      orderId: string;
+      orderName: string;
+      amountCents: number;
+      paidAt: string | null;
+    }[];
+  };
+}
 export interface OrderSummary {
   id: string;
   name: string;
