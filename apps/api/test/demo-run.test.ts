@@ -130,6 +130,8 @@ test("Jordan can approve Maya's demo basket and schedule closure", async () => {
     const view = await h.call(`/orders/${id}`, "GET", undefined, jordan);
     assert.equal(view.body.order.myShares, 1);
     assert.equal(view.body.items[0].remaining, 0);
+    const mayaView = (await h.call(`/orders/${id}`, "GET", undefined, h.tokens.maya)).body;
+    assert.deepEqual(mayaView.myClaims.map((c: { quantity: number }) => c.quantity), [164]);
     assert.equal(
       (await approveSamples(jordan, "scheduleInOneMinute")).status,
       200,

@@ -85,7 +85,7 @@ export function MemberView({
         </View>
       )}
 
-      {(hasShares || o.joined) && (
+      {(hasShares || o.joined) && !v.mine?.collectedAt && (
         <PaymentWorkflowPanel view={v} refresh={refresh} />
       )}
 
@@ -94,8 +94,6 @@ export function MemberView({
       )}
 
       {!canChange && !hasShares && <ItemsReadOnly items={v.items} />}
-
-      {v.proof && <ProofCard view={v} />}
 
       {v.mine?.noShowAt ? (
         <MissedPickup view={v} />
@@ -111,6 +109,7 @@ export function MemberView({
           <PickupDetails view={v} refresh={refresh} />
         )
       )}
+      {v.proof && <ProofCard view={v} />}
     </>
   );
 }
