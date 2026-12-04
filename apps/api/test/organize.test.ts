@@ -249,6 +249,23 @@ test("Discover groups search by name and match any or all selected items", async
       [both, onlyGamma].sort(),
     );
 
+    // Search also matches item names, case-insensitively.
+    const byItem = await h.call(
+      `/orders?scope=discover&search=${encodeURIComponent(alpha.toUpperCase())}`,
+      "GET",
+      undefined,
+      h.tokens.jordan,
+    );
+    assert.deepEqual(
+      byItem.body
+        .filter((order: { id: string }) =>
+          [both, onlyAlpha, onlyGamma].includes(order.id),
+        )
+        .map((order: { id: string }) => order.id)
+        .sort(),
+      [both, onlyAlpha].sort(),
+    );
+
     const query = new URLSearchParams();
     query.append("item", alpha);
     query.append("item", beta);

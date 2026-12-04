@@ -73,8 +73,11 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
       params.push(`%${filter.pickup}%`);
     }
     if (filter.search) {
-      clauses.push("LOCATE(LOWER(?),LOWER(o.name))>0");
-      params.push(filter.search);
+      // Match the group's name or any item that's still available in it.
+      clauses.push(
+        "(LOCATE(LOWER(?),LOWER(o.name))>0 OR EXISTS(SELECT 1 FROM order_items si WHERE si.order_id=o.id AND si.available=TRUE AND LOCATE(LOWER(?),LOWER(si.name))>0))",
+      );
+      params.push(filter.search, filter.search);
     }
     const selectedSubcategories = new Set(filter.subcategory);
     if (selectedSubcategories.size) {

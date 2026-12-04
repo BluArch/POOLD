@@ -446,12 +446,12 @@ export default function Community() {
     }
     if (looksLikeOrderLink(value)) {
       setSearchError(
-        "Paste a valid POOLD group link, or search by group name.",
+        "Paste a valid POOLD group link, or search by group name or item.",
       );
       return;
     }
     if (value.length > 120) {
-      setSearchError("Group-name searches can be up to 120 characters.");
+      setSearchError("Searches can be up to 120 characters.");
       return;
     }
     setSearchError("");
@@ -577,7 +577,7 @@ export default function Community() {
             />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Search groups by name or invite link"
+              accessibilityLabel="Search groups by name, item or invite link"
               accessibilityState={{ selected: searchSelected }}
               onPress={toggleSearch}
               style={{ minHeight: 44, justifyContent: "center" }}
@@ -640,7 +640,7 @@ export default function Community() {
                 returnKeyType="search"
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="Group name or invite link"
+                placeholder="Group name, item or invite link"
               />
               <ErrorText message={searchError} />
               <View style={[styles.row, { flexWrap: "wrap" }]}>
