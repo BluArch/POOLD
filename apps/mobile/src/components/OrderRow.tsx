@@ -196,6 +196,17 @@ export function OrderRow({
           <Meta icon="location-outline">{o.pickupLocation}</Meta>
         </View>
       </Pressable>
+      {organize && (
+        <View style={{ flexDirection: "row" }}>
+          <CardButton
+            primary
+            label="View my group"
+            icon="albums-outline"
+            a11y={`View my group: ${o.name}`}
+            onPress={open}
+          />
+        </View>
+      )}
       {join && o.status === "open" && (
         <View style={{ gap: 8 }}>
           {o.joined || full ? (
