@@ -66,25 +66,15 @@ export function basketSavings(
 }
 
 export function ReceiptSavings({ summary }: { summary?: SavingsSummary }) {
-  if (!summary?.selectedShares) return null;
+  if (!summary || summary.savingsCents <= 0) return null;
   const { savingsCents, comparedShares, selectedShares } = summary;
-  if (!comparedShares)
-    return (
-      <Text style={styles.muted}>Retailer comparison unavailable for these shares.</Text>
-    );
-  const amount = money(Math.abs(savingsCents));
   return (
     <View style={{ gap: 2 }} accessibilityLiveRegion="polite">
       <View style={[styles.between, { gap: 8 }]}>
         <Text style={[styles.label, { flex: 1 }]}>
-          {savingsCents < 0 ? "Estimated extra cost" : "Estimated savings"}{" "}
-          before service fee
+          Estimated savings before service fee
         </Text>
-        {savingsCents > 0 ? (
-          <Badge tone="good">{amount}</Badge>
-        ) : (
-          <Text style={styles.label}>{amount}</Text>
-        )}
+        <Badge tone="good">{money(savingsCents)}</Badge>
       </View>
       <Text style={styles.muted}>
         {comparedShares === selectedShares
