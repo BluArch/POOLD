@@ -2,7 +2,8 @@ import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
 import { draftFunding } from "@poold/contracts/funding";
 import { DraftFundingNotice } from "./DraftFundingNotice";
 import React, { useEffect, useState } from "react";
-import { View, Text, Share, Pressable, Image } from "react-native";
+import { View, Text, Share, Pressable, Image, Platform } from "react-native";
+import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as ExpoLinking from "expo-linking";
@@ -14,6 +15,7 @@ import {
   type Status,
   type ProductRequest,
   money,
+  MAX_PROOF_PHOTO_DATA_LENGTH,
   describeShare,
   REWARD_MIN_CENTS,
 } from "@poold/contracts";
@@ -1623,8 +1625,8 @@ function RepeatOrder({ orderId }: { orderId: string }) {
 async function pickPhoto(camera: boolean) {
   const options = {
     mediaTypes: ["images"] as ImagePicker.MediaType[],
-    quality: 0.35,
-    base64: true,
+    quality: 1,
+    base64: Platform.OS === "web",
   };
   const result = camera
     ? await ImagePicker.launchCameraAsync(options).catch(() =>
@@ -1633,11 +1635,27 @@ async function pickPhoto(camera: boolean) {
     : await ImagePicker.launchImageLibraryAsync(options);
   if (result.canceled) return null;
   const asset = result.assets[0];
-  if (!asset.base64) throw new Error("Couldn’t read that photo. Try another.");
-  const data = `data:${asset.mimeType ?? "image/jpeg"};base64,${asset.base64}`;
-  if (data.length > 1_400_000)
-    throw new Error("That photo is too large. Try a closer or smaller one.");
-  return data;
+  const source = asset.base64 ? `data:${asset.mimeType};base64,${asset.base64}` : asset.uri;
+  try {
+    for (const size of [2560, 1920, 1280]) {
+      const context = ImageManipulator.manipulate(source, { maxWidth: size, maxHeight: size });
+      let image: ImageRef | undefined;
+      try {
+        image = await context.renderAsync();
+        const jpeg = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.78, base64: true });
+        if (Platform.OS === "web" && jpeg.uri.startsWith("blob:")) URL.revokeObjectURL(jpeg.uri);
+        if (!jpeg.base64) throw new Error("Couldn’t read that photo. Try another.");
+        const data = `data:image/jpeg;base64,${jpeg.base64}`;
+        if (data.length <= MAX_PROOF_PHOTO_DATA_LENGTH) return data;
+      } finally {
+        image?.release();
+        context.release();
+      }
+    }
+    throw new Error("Couldn’t fit this photo. Try cropping around the receipt or cart.");
+  } finally {
+    if (Platform.OS === "web" && asset.uri.startsWith("blob:")) URL.revokeObjectURL(asset.uri);
+  }
 }
 
 /** Proof of purchase: the full receipt and a photo of what was bought. */

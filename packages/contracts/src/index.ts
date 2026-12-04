@@ -465,13 +465,14 @@ export interface ShoppingProof {
   receiptTotalCents: number;
   uploadedAt: string;
 }
+export const MAX_PROOF_PHOTO_DATA_LENGTH = 1_400_000;
 export const photoData = z
   .string()
   .regex(
     /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
     "Choose a PNG, JPEG or WebP photo.",
   )
-  .max(1_400_000, "That photo is too large. Choose a smaller one.");
+  .max(MAX_PROOF_PHOTO_DATA_LENGTH, "That photo is too large. Choose a smaller one.");
 export const proofInput = z.object({
   receiptPhoto: photoData,
   itemsPhoto: photoData,
