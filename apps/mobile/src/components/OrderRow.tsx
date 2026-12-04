@@ -10,6 +10,7 @@ import {
 } from "@poold/contracts";
 import { styles } from "./ui";
 import { palette as P, type, deadlineLabel, shadow, brand } from "../theme";
+import { focusFirst } from "../focus";
 import { ItemIcon } from "./ItemIcon";
 import { OrganizerLink } from "./OrganizerLink";
 import { Badge, STATUS_TEXT } from "./Market";
@@ -29,6 +30,7 @@ export function OrderRow({
   organize = false,
   byYou = false,
   join = false,
+  focus,
 }: {
   order: OrderSummary;
   showStatus?: boolean;
@@ -37,20 +39,26 @@ export function OrderRow({
   byYou?: boolean;
   /** Show a clear "Join group" button (buyer Home). */
   join?: boolean;
+  /** What the buyer searched for: those items show first. */
+  focus?: string;
 }) {
   const open = () =>
     router.push({
       pathname: "/(tabs)/order/[id]",
-      params: { id: o.id, ...(organize ? { view: "organize" } : {}) },
+      params: {
+        id: o.id,
+        ...(organize ? { view: "organize" } : {}),
+        ...(focus ? { focus } : {}),
+      },
     });
   // Look at the list without picking anything.
   const browse = () =>
     router.push({
       pathname: "/(tabs)/order/[id]",
-      params: { id: o.id, view: "browse" },
+      params: { id: o.id, view: "browse", ...(focus ? { focus } : {}) },
     });
   const full = o.memberCount >= o.maxMembers && !o.joined;
-  const items =
+  const items = focusFirst(
     o.previewItems ??
     o.preview
       .split(" · ")
@@ -62,7 +70,9 @@ export function OrderRow({
         priceCents: 0,
         sharesPerPack: 0,
         unit: null,
-      }));
+      })),
+    focus,
+  );
   const count = o.preview.split(" · ").filter(Boolean).length;
   // Buyers see the marked-up price; your own groups show Costco's.
   const perShare = items

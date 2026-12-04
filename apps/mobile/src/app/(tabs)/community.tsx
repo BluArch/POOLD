@@ -310,6 +310,13 @@ export default function Community() {
     ? pickupDate(appliedFilters.day, appliedFilters.picked)
     : "";
   const activeItems = appliedFilters?.selectedItems ?? [];
+  // Passed to each group so the searched items show first.
+  const focusTerms = () =>
+    appliedFilters?.selectedItems.length
+      ? appliedFilters.selectedItems.map((i) => i.name).join("|")
+      : searchOpen
+        ? searchTerm
+        : "";
   const activeMatch = appliedFilters?.itemMatch ?? "any";
   const activeSearch = searchOpen ? searchTerm : "";
   const hasDraftFilters =
@@ -336,7 +343,7 @@ export default function Community() {
     activeItems.length > 0;
 
   useEffect(() => {
-    if (!filtersOpen || locationId) return;
+    if ((!filtersOpen && !searchOpen) || locationId) return;
     let current = true;
     setLocationLoading(true);
     setLocationError("");
@@ -361,7 +368,57 @@ export default function Community() {
     return () => {
       current = false;
     };
-  }, [filtersOpen, locationId]);
+  }, [filtersOpen, searchOpen, locationId]);
+
+  // Costco items matching what's typed in Search, like the filter's item list.
+  const [searchItems, setSearchItems] = useState<CatalogueResult[]>([]),
+    [searchItemsBusy, setSearchItemsBusy] = useState(false);
+  useEffect(() => {
+    const term = searchDraft.trim();
+    setSearchItems([]);
+    if (!searchOpen || !locationId || term.length < 2 || looksLikeOrderLink(term))
+      return;
+    let current = true;
+    setSearchItemsBusy(true);
+    const timer = setTimeout(() => {
+      void api<CataloguePage>(
+        `/catalogue/products?retailerId=costco&locationId=${encodeURIComponent(locationId)}&query=${encodeURIComponent(term)}`,
+      )
+        .then((page) => {
+          if (current) setSearchItems(page.items);
+        })
+        .catch(() => {
+          if (current) setSearchItems([]);
+        })
+        .finally(() => {
+          if (current) setSearchItemsBusy(false);
+        });
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      setSearchItemsBusy(false);
+    };
+  }, [searchOpen, locationId, searchDraft]);
+
+  /** Show groups that include this Costco item, the same way the filter does. */
+  const searchForItem = (item: CatalogueResult) => {
+    setSelectedItems([item]);
+    setItemMatch("any");
+    setAppliedFilters({
+      subcategories: appliedFilters?.subcategories ?? [],
+      subcategoryMatch: appliedFilters?.subcategoryMatch ?? "any",
+      place: appliedFilters?.place ?? ANY_PLACE,
+      day: appliedFilters?.day ?? "any",
+      picked: appliedFilters?.picked ?? new Date(),
+      selectedItems: [item],
+      itemMatch: "any",
+    });
+    setSearchDraft("");
+    setSearchTerm("");
+    setSearchError("");
+    setSearchOpen(false);
+  };
 
   useEffect(() => {
     const version = ++catalogueVersion.current;
@@ -643,6 +700,45 @@ export default function Community() {
                 placeholder="Group name, item or invite link"
               />
               <ErrorText message={searchError} />
+              {(searchItemsBusy || searchItems.length > 0) && (
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.label}>Costco items</Text>
+                  {searchItemsBusy && !searchItems.length ? (
+                    <Text style={styles.muted}>Searching Costco items…</Text>
+                  ) : (
+                    <ScrollView
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                      style={{ maxHeight: 240 }}
+                    >
+                      {searchItems.map((item) => (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Show groups with ${item.name}`}
+                          onPress={() => searchForItem(item)}
+                          style={({ pressed }) => ({
+                            paddingVertical: 10,
+                            paddingHorizontal: 4,
+                            borderBottomWidth: 1,
+                            borderColor: P.line,
+                            opacity: pressed ? 0.6 : 1,
+                          })}
+                        >
+                          <Text style={T.label}>{item.name}</Text>
+                          <Text style={styles.muted}>
+                            {`${item.packLabel} · ${item.category}`}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                  )}
+                  <Text style={styles.muted}>
+                    Tap an item to see groups that include it, or search by group
+                    name below.
+                  </Text>
+                </View>
+              )}
               <View style={[styles.row, { flexWrap: "wrap" }]}>
                 <Button onPress={submitSearch}>Search</Button>
                 {(searchTerm || searchDraft) !== "" && (
@@ -759,7 +855,7 @@ export default function Community() {
         <View>
           <SectionTitle>You’re in</SectionTitle>
           {joined.map((o) => (
-            <OrderRow key={o.id} order={o} join />
+            <OrderRow key={o.id} order={o} join focus={focusTerms()} />
           ))}
         </View>
       )}
@@ -769,10 +865,10 @@ export default function Community() {
           {open.map((o, n) =>
             n === 0 ? (
               <TourTarget key={o.id} id="join-button">
-                <OrderRow order={o} join />
+                <OrderRow order={o} join focus={focusTerms()} />
               </TourTarget>
             ) : (
-              <OrderRow key={o.id} order={o} join />
+              <OrderRow key={o.id} order={o} join focus={focusTerms()} />
             ),
           )}
           {open.length === 0 && (

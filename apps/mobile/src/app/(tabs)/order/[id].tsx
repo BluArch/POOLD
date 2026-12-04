@@ -16,15 +16,18 @@ import { Segmented } from "../../../components/Sections";
 import { MemberView } from "../../../components/MemberView";
 import { OrganizerLink } from "../../../components/OrganizerLink";
 import { OrganizerView } from "../../../components/OrganizerView";
+import { focusFirst } from "../../../focus";
 import { useRole } from "../../../role";
 
 type Mode = "organize" | "member";
 
 export default function Order() {
-  const { id, invite, view } = useLocalSearchParams<{
+  const { id, invite, view, focus } = useLocalSearchParams<{
     id: string;
     invite?: string;
     view?: string;
+    /** What the buyer searched for: those items show first. */
+    focus?: string;
   }>();
   const role = useRole();
   const r = useResource<OrderView>(
@@ -136,7 +139,7 @@ export default function Order() {
             />
           ) : (
             <MemberView
-              view={v}
+              view={focus ? { ...v, items: focusFirst(v.items, focus) } : v}
               refresh={r.refresh}
               invite={invite}
               browse={view === "browse"}
