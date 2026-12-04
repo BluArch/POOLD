@@ -1,6 +1,7 @@
 import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
 import { draftFunding } from "@poold/contracts/funding";
 import { DraftFundingNotice } from "./DraftFundingNotice";
+import { ScanPickup } from "./PickupQr";
 import React, { useEffect, useState } from "react";
 import { View, Text, Share, Pressable, Image, Platform } from "react-native";
 import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
@@ -1178,6 +1179,7 @@ function HandOutBag({
               onChangeText={(t) => setCode(t.replace(/[^\d ]/g, ""))}
               placeholder="6 digits from their phone"
             />
+            <ScanPickup orderId={v.order.id} userId={m.userId} onCode={setCode} />
             {!!m.demoCode && (
               <Pressable
                 accessibilityRole="button"

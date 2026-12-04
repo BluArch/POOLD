@@ -1,4 +1,5 @@
 import { PaymentWorkflowPanel } from "./PaymentWorkflow";
+import { PickupQrCode } from "./PickupQr";
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, Linking, Pressable, Image, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -850,7 +851,7 @@ export function PickupDetails({
           <Text style={styles.muted}>Nothing to collect.</Text>
         ) : m?.collectedAt ? (
           <Badge tone="good">{`Collected ${when(m.collectedAt)}`}</Badge>
-        ) : v.collectionCode ? (
+        ) : v.collectionCode && m ? (
           <View
             style={{
               backgroundColor: brand.yellow,
@@ -875,6 +876,7 @@ export function PickupDetails({
             >
               {v.collectionCode.replace(/^(\d{3})(\d{3})$/, "$1 $2")}
             </Text>
+            <PickupQrCode orderId={o.id} userId={m.userId} code={v.collectionCode} />
           </View>
         ) : (
           <Text style={styles.muted}>
