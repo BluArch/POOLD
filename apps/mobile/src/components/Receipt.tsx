@@ -39,6 +39,12 @@ export interface SavingsSummary {
   selectedShares: number;
 }
 
+/** Saving on one share vs. the retailer average, when the item has a real match. */
+export const shareSaving = (i: Item) =>
+  i.available && i.retailBenchmarkPackCents != null
+    ? Math.round(i.retailBenchmarkPackCents / i.sharesPerPack - i.shareEstimateCents)
+    : 0;
+
 export function basketSavings(
   items: Item[],
   lines: { itemId: string; quantity: number; goodsCents: number }[],
@@ -129,12 +135,7 @@ export function ShareItemCard({
   const others = Math.max(0, i.claimed - i.mine),
     total = i.packCount * i.sharesPerPack,
     left = Math.max(0, total - others - quantity);
-  const saving =
-    !organizer && i.available && i.retailBenchmarkPackCents != null
-      ? Math.round(
-          i.retailBenchmarkPackCents / i.sharesPerPack - i.shareEstimateCents,
-        )
-      : 0;
+  const saving = organizer ? 0 : shareSaving(i);
   return (
     <View style={[styles.card, { gap: 12, opacity: i.available ? 1 : 0.55 }]}>
       <View style={[styles.row, { alignItems: "flex-start" }]}>

@@ -266,6 +266,18 @@ test("Discover groups search by name and match any or all selected items", async
       [both, onlyAlpha].sort(),
     );
 
+    // Part of a word, and words in any order, still match.
+    for (const partial of ["alph", "ITEM alpha", "satur pantry"]) {
+      const found = await h.call(
+        `/orders?scope=discover&search=${encodeURIComponent(partial)}`,
+        "GET",
+        undefined,
+        h.tokens.jordan,
+      );
+      const ids = found.body.map((order: { id: string }) => order.id);
+      assert.ok(ids.includes(both), partial);
+    }
+
     const query = new URLSearchParams();
     query.append("item", alpha);
     query.append("item", beta);

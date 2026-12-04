@@ -73,11 +73,16 @@ export function orders(db: Pool, readSubcategories: ReadCostcoSubcategories) {
       params.push(`%${filter.pickup}%`);
     }
     if (filter.search) {
-      // Match the group's name or any item that's still available in it.
+      // Partial words, any order, any case: "cheddar gold" finds "Goldfish
+      // Cheddar". Every word has to appear in the group's name, or every word
+      // in one of its available items.
+      const words = filter.search.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+      const all = (column: string) =>
+        words.map(() => `LOCATE(?,LOWER(${column}))>0`).join(" AND ");
       clauses.push(
-        "(LOCATE(LOWER(?),LOWER(o.name))>0 OR EXISTS(SELECT 1 FROM order_items si WHERE si.order_id=o.id AND si.available=TRUE AND LOCATE(LOWER(?),LOWER(si.name))>0))",
+        `((${all("o.name")}) OR EXISTS(SELECT 1 FROM order_items si WHERE si.order_id=o.id AND si.available=TRUE AND ${all("si.name")}))`,
       );
-      params.push(filter.search, filter.search);
+      params.push(...words, ...words);
     }
     const selectedSubcategories = new Set(filter.subcategory);
     if (selectedSubcategories.size) {

@@ -34,6 +34,7 @@ import { RequestCard, RequestForm } from "./RequestList";
 import {
   type SavingsSummary,
   basketSavings,
+  shareSaving,
   estimateFor,
   selectionFunding,
   ShareItemCard,
@@ -453,9 +454,12 @@ function BrowseList({
                   : "Fully claimed"}
               </Text>
             </View>
-            <View style={{ alignItems: "flex-end" }}>
+            <View style={{ alignItems: "flex-end", gap: 2 }}>
               <Text style={type.label}>{money(i.shareEstimateCents)}</Text>
               <Text style={[type.mono, { fontSize: 11 }]}>per share</Text>
+              {shareSaving(i) > 0 && (
+                <Badge tone="good">{`Save ${money(shareSaving(i))}`}</Badge>
+              )}
             </View>
           </View>
         ))}
@@ -810,6 +814,20 @@ function ConfirmPickup({
   );
 }
 
+/** What the buyer saves on their bag vs. other stores (matched items only). */
+function BagSavings({ view: v }: { view: OrderView }) {
+  const lines = v.myClaims
+    .filter((c) => c.available && c.quantity > 0)
+    .map((c) => ({
+      itemId: c.itemId,
+      quantity: c.quantity,
+      goodsCents: c.estimateCents,
+    }));
+  const summary = basketSavings(v.items, lines);
+  if (!summary.comparedShares) return null;
+  return <ReceiptSavings summary={summary} />;
+}
+
 /** Opens walking directions to the pickup place in Google Maps. */
 export function DirectionsButton({ order: o }: { order: OrderView["order"] }) {
   const a = useAction();
@@ -912,6 +930,7 @@ export function PickupDetails({
               <Text style={type.mono}>Estimated total</Text>
               <Text style={type.total}>{money(v.myEstimateCents)}</Text>
             </View>
+            {!v.isOrganizer && <BagSavings view={v} />}
           </View>
         )}
       </View>
