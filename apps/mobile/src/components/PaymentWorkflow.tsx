@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { View, Text, Linking } from "react-native";
 import { router } from "expo-router";
 import { money, type OrderView, type PaymentWorkflow } from "@poold/contracts";
-import { draftFunding } from "@poold/contracts/funding";
 import { post } from "../api";
 import {
   Button,
@@ -14,7 +13,12 @@ import {
   when,
 } from "./ui";
 import { QuantityStepper } from "./Sections";
-import { basketSavings, ReceiptLine, ReceiptSavings } from "./Receipt";
+import {
+  basketSavings,
+  ReceiptLine,
+  ReceiptSavings,
+  selectionFunding,
+} from "./Receipt";
 import { useSession } from "../session";
 const LABELS: Record<string, string> = {
   approval_needed: "Approval needed",
@@ -51,8 +55,9 @@ export function PaymentWorkflowPanel({
   const state = resource.data,
     q = state?.quote;
   const shortfall = v.payouts?.fundingShortfallCents ?? 0;
-  const target = draftFunding([], v.order.maxMembers).targetCents;
   const claimed = state?.organizer?.groceryCents ?? 0;
+  const listFunding =
+    v.order.status === "open" && state && !state.viable ? selectionFunding(v) : null;
   useEffect(() => {
     setAgreed(false);
     void resource.refresh();
@@ -394,16 +399,39 @@ export function PaymentWorkflowPanel({
           </Button>
         )}
       {state && !state.viable && v.order.status === "open" && (
-        <Text style={styles.muted}>
-          {shortfall > 0
-            ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
-            : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
-          If buyer claims still fall short at the deadline, the group will be
-          cancelled before anyone is charged.{" "}
-          {v.isOrganizer
-            ? `Buyers have claimed ${money(claimed)}. Aim for ${money(Math.max(0, target - claimed))} more in buyer groceries before closure. If the shares are all taken, reduce your own selection or add items so buyers can claim more.`
-            : "Buyers can claim more groceries before shares close."}
-        </Text>
+        <View style={styles.note} accessibilityLiveRegion="polite">
+          <Text style={styles.label}>More buyer claims are needed to close shares</Text>
+          {listFunding && (
+            <Text style={styles.text}>
+              Buyers have claimed {money(claimed)} in groceries. This group’s
+              planning target is {money(listFunding.targetCents)}.{" "}
+              {listFunding.additionalCents > 0 ? (
+                <>
+                  The list offers {money(listFunding.buyerCents)} to buyers.
+                  Make {money(listFunding.additionalCents)} more available.{" "}
+                  {v.order.kind === "quick"
+                    ? "Repeat this list as a new draft with more packs."
+                    : "Use Add an item to offer more packs for buyers to claim."}
+                  {v.order.myShares > 0 && " You can also release personal shares."}
+                </>
+              ) : session.user?.demo && state.provider === "demo" ? (
+                "Tap Add sample buyers to claim the remaining shares."
+              ) : (
+                `Have buyers claim about ${money(Math.max(0, listFunding.targetCents - claimed))} more in groceries to reach the target.`
+              )}
+            </Text>
+          )}
+          <Text style={styles.muted}>
+            {shortfall > 0
+              ? `The markup and service fees fall ${money(shortfall)} short of covering the reward and payment costs.`
+              : "Buyer purchases do not yet cover the reward and payment costs."}{" "}
+            If buyer claims still fall short at the deadline, the group will be
+            cancelled before anyone is charged.
+          </Text>
+        </View>
+      )}
+      {!!state?.warnings.length && v.order.status === "open" && (
+        <Text style={styles.muted}>{state.warnings.join(" ")}</Text>
       )}
       {state?.instructions.map((i) => (
         <Text key={i.id} style={styles.muted}>
@@ -414,9 +442,6 @@ export function PaymentWorkflowPanel({
       ))}
       {!!state?.issues.length && (
         <Text style={styles.muted}>{state.issues.join(" ")}</Text>
-      )}
-      {!!state?.warnings.length && v.order.status === "open" && (
-        <Text style={styles.muted}>{state.warnings.join(" ")}</Text>
       )}
       <ErrorText message={resource.error || action.error} />
       <Button
