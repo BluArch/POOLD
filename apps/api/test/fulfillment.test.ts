@@ -146,6 +146,11 @@ test("Phase D: lock, resolve shortfall, shop, pack, collect once, complete and r
     // The Costco cost of buyers' shares was released for shopping.
     let org = await view();
     assert.equal(org.payouts.releasedCents, org.payouts.groceryCents);
+    const beforeReward = (await call("/profile", "GET", undefined, t.maya))
+      .body.organizerEarnings;
+    assert.ok(
+      !beforeReward.recent.some((p: { orderId: string }) => p.orderId === id),
+    );
     assert.ok(org.payouts.collectedCents > org.payouts.groceryCents);
     // After hand-out the organizer earns max($50, 10% of groceries).
     assert.equal(
@@ -177,6 +182,15 @@ test("Phase D: lock, resolve shortfall, shop, pack, collect once, complete and r
       409,
     );
     const mayaProfile = (await call("/profile", "GET", undefined, t.maya)).body;
+    assert.equal(
+      mayaProfile.organizerEarnings.totalCents,
+      beforeReward.totalCents + org.payouts.rewardCents,
+    );
+    const latest = mayaProfile.organizerEarnings.recent[0];
+    assert.equal(latest.orderId, id);
+    assert.equal(latest.orderName, input.name);
+    assert.equal(latest.amountCents, org.payouts.rewardCents);
+    assert.ok(Number.isFinite(Date.parse(latest.paidAt)));
     assert.ok(mayaProfile.rating.count >= 1);
     const reviewsUrl = "/organizers/demo-maya";
     assert.equal((await call(reviewsUrl)).status, 401);

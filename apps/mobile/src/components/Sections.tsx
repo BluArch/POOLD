@@ -12,6 +12,7 @@ export function Collapsible({
   open: controlledOpen,
   onToggle,
   defaultOpen = false,
+  compact = false,
   children,
 }: {
   title: string;
@@ -19,6 +20,7 @@ export function Collapsible({
   open?: boolean;
   onToggle?: (open: boolean) => void;
   defaultOpen?: boolean;
+  compact?: boolean;
   children: React.ReactNode;
 }) {
   const [localOpen, setLocalOpen] = useState(defaultOpen);
@@ -33,7 +35,7 @@ export function Collapsible({
         borderWidth: 1,
         borderColor: P.line,
         borderRadius: 18,
-        backgroundColor: P.paper,
+        backgroundColor: compact ? P.track : P.paper,
       }}
     >
       <Pressable
@@ -46,19 +48,19 @@ export function Collapsible({
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
-          minHeight: 56,
+          minHeight: compact ? 44 : 56,
           paddingHorizontal: 16,
-          paddingVertical: 12,
+          paddingVertical: compact ? 4 : 12,
           opacity: pressed ? 0.6 : 1,
         })}
       >
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={type.item}>{title}</Text>
+          <Text style={compact ? type.label : type.item}>{title}</Text>
           {!!summary && <Text style={type.mono}>{summary}</Text>}
         </View>
         <Ionicons
           name={open ? "chevron-up" : "chevron-down"}
-          size={22}
+          size={compact ? 18 : 22}
           color={P.muted}
         />
       </Pressable>
@@ -67,7 +69,7 @@ export function Collapsible({
           style={{
             paddingHorizontal: 16,
             paddingBottom: 16,
-            gap: 12,
+            gap: compact ? 4 : 12,
             borderTopWidth: 1,
             borderTopColor: P.line,
             paddingTop: 14,

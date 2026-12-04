@@ -16,6 +16,7 @@ import {
   forgotPasswordInput,
   resetPasswordInput,
   type User,
+  type AccountProfile,
   type OrganizerProfile,
 } from "@poold/contracts";
 import { first, rows, execute, iso } from "./db.js";
@@ -34,6 +35,40 @@ declare module "express-serve-static-core" {
     user?: User;
     sessionHash?: string;
   }
+}
+async function accountProfile(db: Pool, user: User): Promise<AccountProfile> {
+  const rewards = await rows(
+    db,
+    `WITH own_orders AS (
+       SELECT id,name FROM orders WHERE organizer_id=?
+     ), rewards AS (
+       SELECT o.id,o.name,p.amount_cents,p.confirmed_at AS paid_at
+       FROM own_orders o JOIN funding_payouts p ON p.order_id=o.id
+       WHERE p.purpose='completion_reward' AND p.status='paid'
+       UNION ALL
+       SELECT o.id,o.name,p.amount_cents,p.created_at AS paid_at
+       FROM own_orders o JOIN payouts p ON p.order_id=o.id
+       WHERE p.kind='fees' AND NOT EXISTS (
+         SELECT 1 FROM funding_payouts f WHERE f.order_id=o.id
+         AND f.purpose='completion_reward' AND f.status='paid'
+       )
+     )
+     SELECT id,name,amount_cents,paid_at,SUM(amount_cents) OVER () AS total_cents
+     FROM rewards ORDER BY paid_at DESC,id LIMIT 5`,
+    [user.id],
+  );
+  return {
+    ...user,
+    organizerEarnings: {
+      totalCents: Number(rewards[0]?.total_cents ?? 0),
+      recent: rewards.map((p) => ({
+        orderId: p.id,
+        orderName: p.name,
+        amountCents: Number(p.amount_cents),
+        paidAt: p.paid_at ? iso(p.paid_at) : null,
+      })),
+    },
+  };
 }
 export async function publicUser(db: Pool, uid: string): Promise<User> {
   const u = await first(
@@ -290,7 +325,9 @@ export function auth(
     });
     res.json({ ok: true });
   });
-  router.get("/profile", requireUser, (req, res) => res.json(req.user));
+  router.get("/profile", requireUser, async (req, res) =>
+    res.json(await accountProfile(db, req.user!)),
+  );
   router.get("/organizers/:id", verified, async (req, res) => {
     const page = z.coerce
       .number()
@@ -335,7 +372,7 @@ export function auth(
       b.photo,
       req.user!.id,
     ]);
-    res.json(await publicUser(db, req.user!.id));
+    res.json(await accountProfile(db, await publicUser(db, req.user!.id)));
   });
   return router;
 }

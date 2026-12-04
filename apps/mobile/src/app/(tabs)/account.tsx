@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { View, Text } from "react-native";
 import { router } from "expo-router";
-import type { User } from "@poold/contracts";
+import { money, type AccountProfile } from "@poold/contracts";
 import { api } from "../../api";
 import { useSession } from "../../session";
 import { registerPush, unregisterPush } from "../../push";
@@ -19,6 +19,7 @@ import { type } from "../../theme";
 import { useRole } from "../../role";
 import { useTour } from "../../components/Tour";
 import { OrganizerLink } from "../../components/OrganizerLink";
+import { Collapsible } from "../../components/Sections";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { pickProfilePhoto } from "../../profile-photo";
 import { setPref } from "../../storage";
@@ -28,7 +29,7 @@ export default function Account() {
     role = useRole(),
     tour = useTour(),
     a = useAction(),
-    r = useResource<User>("/profile"),
+    r = useResource<AccountProfile>("/profile"),
     [name, setName] = useState(s.user?.name ?? ""),
     [photo, setPhoto] = useState(s.user?.photo ?? null),
     [message, setMessage] = useState(""),
@@ -107,6 +108,40 @@ export default function Account() {
           detail="last 90 days"
         />
       </View>
+      {r.data?.organizerEarnings && (
+        <Collapsible
+          title="Organizer earnings"
+          summary={`${money(r.data.organizerEarnings.totalCents)} CAD in lifetime demo rewards`}
+        >
+          {r.data.organizerEarnings.recent.length ? (
+            <>
+              <Text style={styles.label}>Recent payouts</Text>
+              {r.data.organizerEarnings.recent.map((payout) => (
+                <View key={payout.orderId} style={styles.between}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>{payout.orderName}</Text>
+                    {payout.paidAt && (
+                      <Text style={type.mono}>
+                        {new Date(payout.paidAt).toLocaleDateString("en-CA", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.label}>{money(payout.amountCents)}</Text>
+                </View>
+              ))}
+            </>
+          ) : (
+            <Text style={styles.muted}>
+              Your first completed group will appear here once its organizer
+              reward is paid.
+            </Text>
+          )}
+        </Collapsible>
+      )}
       <View style={styles.card}>
         <Text style={styles.h2}>Your details</Text>
         <Text style={styles.muted}>{s.user?.email}</Text>

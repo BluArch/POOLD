@@ -1,6 +1,7 @@
 import React from "react";
 import { Text, View } from "react-native";
 import { router } from "expo-router";
+import { Collapsible } from "./Sections";
 import { styles } from "./ui";
 
 const reminders = {
@@ -36,9 +37,8 @@ const reminders = {
 
 export function GroupPolicy({ stage }: { stage: keyof typeof reminders }) {
   const [title, message] = reminders[stage];
-  return (
-    <View style={[styles.note, { gap: 4 }]}>
-      <Text style={styles.label}>{title}</Text>
+  const details = (
+    <>
       <Text style={styles.muted}>{message}</Text>
       <Text
         accessibilityRole="link"
@@ -47,6 +47,19 @@ export function GroupPolicy({ stage }: { stage: keyof typeof reminders }) {
       >
         Read group policies
       </Text>
+    </>
+  );
+  if (stage === "publish") {
+    return (
+      <Collapsible title={title} compact>
+        {details}
+      </Collapsible>
+    );
+  }
+  return (
+    <View style={[styles.note, { gap: 4 }]}>
+      <Text style={styles.label}>{title}</Text>
+      {details}
     </View>
   );
 }
