@@ -2,6 +2,7 @@ import { fundingStatusLabel, PaymentWorkflowPanel } from "./PaymentWorkflow";
 import { draftFunding } from "@poold/contracts/funding";
 import { DraftFundingNotice } from "./DraftFundingNotice";
 import { ScanPickup } from "./PickupQr";
+import { GroupPolicy } from "./GroupPolicy";
 import React, { useEffect, useState } from "react";
 import { View, Text, Share, Pressable, Image, Platform } from "react-native";
 import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
@@ -115,6 +116,9 @@ export function OrganizerView({
         <PaymentWorkflowPanel view={v} refresh={refresh} />
       )}
       <StepBar current={current} viewing={viewing} onSelect={setViewing} />
+      {!readOnly && o.status === "open" && <GroupPolicy stage="collect" />}
+      {!readOnly && o.status === "shopping" && <GroupPolicy stage="shop" />}
+      {!readOnly && o.status === "ready" && <GroupPolicy stage="handout" />}
       {readOnly && (
         <View style={[styles.note, styles.row, { gap: 10 }]}>
           <Ionicons name="eye-outline" size={20} color={P.ink} />
@@ -1512,6 +1516,7 @@ function DraftReview({
         Edit draft
       </Button>
       <DraftFundingNotice plan={funding} />
+      <GroupPolicy stage="publish" />
       <ErrorText message={a.error} />
       <Button
         disabled={a.busy || funding.additionalCents > 0}

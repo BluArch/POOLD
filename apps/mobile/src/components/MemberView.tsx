@@ -1,5 +1,6 @@
 import { PaymentWorkflowPanel } from "./PaymentWorkflow";
 import { PickupQrCode } from "./PickupQr";
+import { GroupPolicy } from "./GroupPolicy";
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, Linking, Pressable, Image, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -71,6 +72,7 @@ export function MemberView({
       {canChange && (
         <>
           <Text style={styles.h2}>Choose your shares</Text>
+          {!v.isOrganizer && !full && <GroupPolicy stage="join" />}
           {full ? (
             <View style={styles.note}>
               <Text style={styles.text}>This group is full.</Text>
@@ -88,6 +90,9 @@ export function MemberView({
 
       {(hasShares || o.joined) && !v.mine?.collectedAt && (
         <PaymentWorkflowPanel view={v} refresh={refresh} />
+      )}
+      {!v.isOrganizer && hasShares && (o.status === "locked" || o.status === "shopping") && (
+        <GroupPolicy stage="wait" />
       )}
 
       {canChange && !v.isOrganizer && (
@@ -924,6 +929,7 @@ export function PickupDetails({
           {m.arrived ? "Organizer knows you’re here" : "I’m here"}
         </Button>
       )}
+      {!v.isOrganizer && needsPickup && o.status === "ready" && <GroupPolicy stage="pickup" />}
       <DirectionsButton order={o} />
       <ErrorText message={a.error} />
     </>
