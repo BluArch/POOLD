@@ -37,7 +37,7 @@ import {
 import { ItemIcon } from "./ItemIcon";
 import { ReceiptLine } from "./Receipt";
 import { palette as P, type, brand, fonts } from "../theme";
-import { Badge } from "./Market";
+import { Badge, ShareBar } from "./Market";
 import { RequestCard } from "./RequestList";
 import { DirectionsButton } from "./MemberView";
 import {
@@ -377,7 +377,11 @@ function CollectStep({
                 </Text>
               </View>
               <Text style={styles.muted}>{describeShare(i).share}</Text>
-              <ProgressBar value={i.claimed} total={capacity} />
+              <ShareBar
+                others={Math.max(0, i.claimed - i.mine)}
+                yours={i.mine}
+                total={capacity}
+              />
               <Text style={styles.muted}>
                 {i.claimed === 0
                   ? "No shares yet."
