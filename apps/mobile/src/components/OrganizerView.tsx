@@ -881,28 +881,26 @@ function ShopItem({
           accessibilityLabel={`Mark ${i.name} out of stock`}
           onPress={() => setConfirmOut(true)}
           disabled={a.busy}
+          hitSlop={6}
           style={({ pressed }) => ({
             alignSelf: "flex-start",
             flexDirection: "row",
             alignItems: "center",
-            gap: 6,
-            minHeight: 40,
-            paddingHorizontal: 14,
-            borderRadius: 999,
-            borderWidth: 1.5,
-            borderColor: P.line,
-            backgroundColor: pressed ? P.stockOut : P.paper,
+            gap: 4,
+            minHeight: 32,
+            opacity: pressed ? 0.65 : 1,
           })}
         >
-          <Ionicons name="ban-outline" size={16} color={P.stockOutText} />
+          <Ionicons name="flag-outline" size={14} color={P.muted} />
           <Text
             style={{
               fontFamily: fonts.label,
-              fontSize: 14,
-              color: P.stockOutText,
+              fontSize: 13,
+              color: P.ink,
+              textDecorationLine: "underline",
             }}
           >
-            Out of stock
+            Report out of stock
           </Text>
         </Pressable>
       )}
