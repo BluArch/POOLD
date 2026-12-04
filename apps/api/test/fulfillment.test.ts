@@ -57,7 +57,8 @@ test("Phase D: lock, resolve shortfall, shop, pack, collect once, complete and r
     await change({ bought: true });
     // Pickup can't open until the receipt and items photo are uploaded.
     assert.equal((await status("ready")).body.error.code, "PROOF_REQUIRED");
-    const photo = "data:image/png;base64,iVBORw0KGgo=";
+    // Two prepared photos can each fit the photo limit while exceeding the standard JSON limit.
+    const photo = "data:image/jpeg;base64," + Buffer.alloc(160_000).toString("base64");
     assert.equal(
       (
         await call(

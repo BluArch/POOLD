@@ -13,6 +13,7 @@ import {
 import { api, post } from "../../api";
 import { draftFunding } from "@poold/contracts/funding";
 import { DraftFundingNotice } from "../../components/DraftFundingNotice";
+import { GroupPolicy } from "../../components/GroupPolicy";
 import {
   Screen,
   Field,
@@ -426,6 +427,7 @@ function DraftForm({ id }: { id?: string }) {
       <ScreenFooter>
         <View style={{ gap: 6 }}>
           <DraftFundingNotice plan={funding} />
+          <GroupPolicy stage="publish" />
           <ErrorText message={a.error} />
           {outOfStock > 0 && (
             <Text

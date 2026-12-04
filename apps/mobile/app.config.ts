@@ -26,6 +26,7 @@ const config: ExpoConfig = {
     "expo-secure-store",
     "expo-notifications",
     "expo-image-picker",
+    ["expo-camera", { cameraPermission: "Allow POOLD to scan pickup QR codes.", recordAudioAndroid: false, microphonePermission: false }],
     "expo-status-bar",
     ["expo-build-properties", { ios: { useFrameworks: "dynamic" } }],
     ...(process.env.EXPO_PUBLIC_FCM_ENABLED === "true"

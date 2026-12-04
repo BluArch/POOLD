@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { rateLimit } from "express-rate-limit";
 import type { Pool } from "mysql2/promise";
+import { MAX_PROOF_PHOTO_DATA_LENGTH } from "@poold/contracts";
 import { verificationSecret } from "./verification.js";
 import { auth } from "./auth.js";
 import { mailer, type MailSender } from "./mail.js";
@@ -98,6 +99,7 @@ export function createApp(
     }
     next();
   });
+  app.post("/api/orders/:id/proof", express.json({ limit: 2 * MAX_PROOF_PHOTO_DATA_LENGTH + 1024 }));
   app.use(express.json({ limit: "256kb" }));
   app.use((req, _res, next) => {
     req.body ??= {};

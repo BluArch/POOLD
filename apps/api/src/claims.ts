@@ -1,5 +1,4 @@
 import { invalidateApprovals } from "./payments/engine.js";
-import { demoBuyerIds } from "./demo-buyers.js";
 import { Router } from "express";
 import type { Pool } from "mysql2/promise";
 import { claimsInput, money } from "@poold/contracts";
@@ -186,7 +185,8 @@ export function claims(db: Pool) {
         [o.id],
       );
       const joined = new Set(members.map((m) => m.user_id));
-      const samples = demoBuyerIds(o.organizer_id);
+      // Maya and Jordan are interactive accounts. Only simulated buyers take extra shares.
+      const samples = ["demo-alex", "demo-priya"].filter((id) => id !== o.organizer_id);
       const buyers = [
         ...samples.filter((id) => joined.has(id)),
         ...samples
