@@ -20,12 +20,15 @@ export const estimateFor = (i: Item, quantity: number, organizer = false) => {
   const cost = shareCost(i.priceCents, quantity, i.sharesPerPack);
   return organizer ? cost : withMarkup(cost);
 };
-export function selectionFunding(view: OrderView, quantity: (id: string) => number) {
+export function selectionFunding(
+  view: OrderView,
+  quantity?: (id: string) => number,
+) {
   if (!view.isOrganizer) return null;
   return organizerClaimFunding(
     view.items
       .filter((i) => i.available && i.shortfallDecision !== "skip")
-      .map((i) => ({ ...i, selected: quantity(i.id) })),
+      .map((i) => ({ ...i, selected: quantity?.(i.id) ?? i.mine })),
     view.order.maxMembers,
   );
 }

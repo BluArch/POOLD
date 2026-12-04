@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { database, execute, rows } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
-import { seed } from "../src/seed.js";
+import { refreshSampleGroups, seed } from "../src/seed.js";
+import { catalogueReader } from "../src/catalogue.js";
 import { createApp } from "../src/app.js";
+import { draftFunding } from "@poold/contracts/funding";
+import { insertDraft } from "../src/order-model.js";
+import { draft } from "./helpers.js";
 
 test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies and hides outbox", async () => {
   assert.ok(process.env.TEST_DATABASE_URL?.endsWith("/poold_test"));
@@ -15,6 +19,7 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
   );
   const servers: ReturnType<ReturnType<typeof createApp>["listen"]>[] = [];
   const source = randomUUID();
+  const fixtureOrders: string[] = [];
   try {
     await migrate(db);
     process.env.NODE_ENV = "production";
@@ -54,58 +59,89 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       );
     }
     await seed(db);
-    const saturdayGroups = () =>
+    const samples = () =>
       rows(
         db,
-        `SELECT id,organizer_id FROM orders WHERE name='Saturday essentials'
-       AND status='open' AND organizer_id IN ('demo-jordan','demo-priya') ORDER BY organizer_id`,
+        `SELECT id,organizer_id,name FROM orders WHERE status='open' AND visibility='public'
+       AND published_at IS NULL AND deadline>UTC_TIMESTAMP(3) ORDER BY organizer_id,name`,
       );
-    const basket = (orderId: string) =>
-      rows(
-        db,
-        `SELECT name,pack_units,share_units,price_cents FROM order_items WHERE order_id=? ORDER BY name`,
-        [orderId],
-      );
-    const groupsBefore = await saturdayGroups();
+    const groupsBefore = await samples();
     assert.deepEqual(
-      groupsBefore.map((g) => g.organizer_id),
-      ["demo-jordan", "demo-priya"],
+      groupsBefore.map((g) => [g.organizer_id, g.name]),
+      [
+        ["demo-jordan", "Campus pantry run"],
+        ["demo-priya", "Saturday essentials"],
+      ],
     );
-    const [jordanSaturday, priyaSaturday] = groupsBefore;
-    const expectedBasket = await basket(priyaSaturday.id);
-    assert.equal(expectedBasket.length, 3);
-    assert.deepEqual(await basket(jordanSaturday.id), expectedBasket);
+    const [campus, saturday] = groupsBefore;
+    const items = (id: string) =>
+      rows(
+        db,
+        "SELECT name,price_cents AS priceCents,pack_count AS packCount,shares_per_pack AS sharesPerPack FROM order_items WHERE order_id=? ORDER BY name",
+        [id],
+      );
+    for (const group of groupsBefore)
+      assert.equal(draftFunding(await items(group.id), 6).additionalCents, 0);
 
+    // User-published copies and drafts may have the exact same name and pickup.
+    const legacy = await insertDraft(
+      db,
+      draft({ name: "Roommate restock" }),
+      "demo-jordan",
+    );
+    const published = await insertDraft(
+      db,
+      draft({ name: "Roommate restock" }),
+      "demo-jordan",
+    );
+    const userDraft = await insertDraft(
+      db,
+      draft({ name: "Campus pantry run" }),
+      "demo-jordan",
+    );
+    fixtureOrders.push(legacy, published, userDraft);
+    await execute(db, "UPDATE orders SET status='open' WHERE id=?", [legacy]);
     await execute(
       db,
-      "DELETE FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
-      [jordanSaturday.id],
+      "UPDATE orders SET status='open',published_at=UTC_TIMESTAMP(3) WHERE id=?",
+      [published],
     );
+    const expectedBasket = await items(saturday.id);
+    assert.equal(expectedBasket.length, 3);
     await execute(
       db,
       "UPDATE order_items SET name='Legacy Saturday item' WHERE order_id=? ORDER BY name LIMIT 1",
-      [jordanSaturday.id],
+      [saturday.id],
+    );
+    await execute(
+      db,
+      "DELETE FROM memberships WHERE order_id=? AND user_id='demo-priya'",
+      [saturday.id],
     );
     await seed(db);
-    assert.deepEqual(await saturdayGroups(), groupsBefore);
-    assert.deepEqual(await basket(jordanSaturday.id), expectedBasket);
-    assert.deepEqual(await basket(priyaSaturday.id), expectedBasket);
+    assert.deepEqual(await samples(), groupsBefore);
+    assert.deepEqual(await items(saturday.id), expectedBasket);
+    const visibility = (id: string) =>
+      rows(db, "SELECT visibility,status FROM orders WHERE id=?", [id]);
+    assert.deepEqual(await visibility(legacy), [
+      { visibility: "private", status: "open" },
+    ]);
+    assert.deepEqual(await visibility(published), [
+      { visibility: "public", status: "open" },
+    ]);
+    assert.deepEqual(await visibility(userDraft), [
+      { visibility: "public", status: "draft" },
+    ]);
     assert.equal(
       (
         await rows(
           db,
-          "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-jordan'",
-          [jordanSaturday.id],
+          "SELECT user_id FROM memberships WHERE order_id=? AND user_id='demo-priya'",
+          [saturday.id],
         )
       ).length,
       1,
     );
-    const [sampleGroup] = await db.query(
-      "SELECT retailer_id,location_id FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
-    );
-    const group = (sampleGroup as { retailer_id: string; location_id: string }[])[0];
-    assert.equal(group.retailer_id, "costco");
-    assert.ok(group.location_id);
     const options = {
       production: true,
       otpSecret: "f".repeat(64),
@@ -136,7 +172,9 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       "demo-maya",
     );
     assert.equal((await fetch(base + "/orders", { headers })).status, 200);
-    const mayaGroups = await fetch(base + "/orders?scope=organizing", { headers });
+    const mayaGroups = await fetch(base + "/orders?scope=organizing", {
+      headers,
+    });
     assert.equal(mayaGroups.status, 200);
     assert.deepEqual(await mayaGroups.json(), []);
     const jordanLogin = await fetch(base + "/auth/demo", {
@@ -153,22 +191,73 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
         headers: jordanHeaders,
       })
     ).json();
-    assert.ok(
-      jordanGroups.some(
-        (group: { name: string }) => group.name === "Roommate restock",
-      ),
+    assert.ok(jordanGroups.some((g: { id: string }) => g.id === campus.id));
+    const orderUrl = base + "/orders/" + campus.id;
+    const simulate = (endpoint: string, body: object) =>
+      fetch(orderUrl + endpoint, {
+        method: "POST",
+        headers: { ...jordanHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const status = async () =>
+      (
+        await fetch(orderUrl + "/payment-status", { headers: jordanHeaders })
+      ).json();
+    assert.equal((await status()).viable, false);
+    const added = await simulate("/demo-buyers", {});
+    assert.equal(added.status, 200, await added.text());
+    const funded = await status();
+    assert.equal(funded.viable, true);
+    assert.deepEqual(funded.warnings, []);
+    const closed = await simulate("/demo-payment-approvals", {
+      agreed: true,
+      closeNow: true,
+    });
+    assert.equal(closed.status, 200, await closed.text());
+    assert.equal((await status()).status, "funded");
+    const restoreMissing = () =>
+      refreshSampleGroups(db, catalogueReader(db), "missing");
+    await Promise.all([restoreMissing(), restoreMissing()]);
+    const next = await samples();
+    assert.equal(next.length, 2);
+    assert.equal(next[0].organizer_id, "demo-jordan");
+    assert.notEqual(next[0].id, campus.id);
+    assert.equal(next[1].id, saturday.id);
+    assert.equal((await status()).status, "funded");
+    await refreshSampleGroups(
+      db,
+      async () => {
+        throw new Error(
+          "Healthy public samples should not need a catalogue refresh.",
+        );
+      },
+      "missing",
     );
-    const [groups] = await db.query(
-      "SELECT name FROM orders WHERE organizer_id LIKE 'demo-%' AND status='open'",
+    const quoteId = randomUUID();
+    await execute(
+      db,
+      `INSERT INTO authorization_quotes
+      (id,order_id,member_id,order_revision,policy_version,basket,grocery_cents,estimated_fee_cents,
+       estimated_tax_cents,maximum_fee_cents,maximum_total_cents,status)
+      SELECT ?,?,'demo-maya',1,version,JSON_ARRAY(),100,0,0,0,100,'released' FROM fee_policies LIMIT 1`,
+      [quoteId, saturday.id],
     );
-    const names = (groups as { name: string }[]).map((group) => group.name);
-    for (const name of [
-      "Campus pantry run",
-      "Roommate restock",
-      "Saturday essentials",
-      "Split a box of snack bars",
-    ])
-      assert.ok(names.includes(name), name);
+    await seed(db);
+    const refreshed = await samples();
+    assert.equal(refreshed.length, 2);
+    assert.equal(refreshed[0].id, next[0].id);
+    assert.notEqual(refreshed[1].id, saturday.id);
+    assert.deepEqual(await visibility(saturday.id), [
+      { visibility: "private", status: "open" },
+    ]);
+    assert.equal(
+      (
+        await rows(db, "SELECT id FROM authorization_quotes WHERE id=?", [
+          quoteId,
+        ])
+      ).length,
+      1,
+    );
     assert.equal((await fetch(base + "/dev/outbox")).status, 404);
     const other = await fetch(base + "/auth/demo", {
       method: "POST",
@@ -197,8 +286,12 @@ test("hosted demo: explicit opt-in seeds Maya and Jordan, keeps secure cookies a
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }
+    for (const id of fixtureOrders)
+      await execute(db, "DELETE FROM orders WHERE id=?", [id]);
     await execute(db, "DELETE FROM store_offers WHERE source_id=?", [source]);
-    await execute(db, "DELETE FROM catalogue_products WHERE source_id=?", [source]);
+    await execute(db, "DELETE FROM catalogue_products WHERE source_id=?", [
+      source,
+    ]);
     await execute(db, "DELETE FROM catalogue_sources WHERE id=?", [source]);
     await db.end();
   }

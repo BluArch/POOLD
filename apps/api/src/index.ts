@@ -4,7 +4,7 @@ import { catalogueReader, developmentCatalogueUrl } from "./catalogue.js";
 import { runJobs } from "./jobs.js";
 import { dispatchPush, firebaseSender } from "./push.js";
 import { createApp } from "./app.js";
-import { seed } from "./seed.js";
+import { refreshSampleGroups, seed } from "./seed.js";
 const db = database();
 const hostedCatalogueUrl = developmentCatalogueUrl();
 const readCatalogue = catalogueReader(db, hostedCatalogueUrl);
@@ -12,11 +12,12 @@ await db.query("SELECT 1");
 await assertPaymentSchema(db);
 // Refresh sample groups only when demo mode is explicitly enabled. Hosted demos
 // require a separate opt-in while retaining production cookies, TLS, and mail.
-if (
-  process.env.DEMO_ENABLED === "true" &&
-  (process.env.NODE_ENV !== "production" ||
-    process.env.HOSTED_DEMO_ENABLED === "true")
-)
+const demo = process.env.DEMO_ENABLED === "true";
+const hostedDemo =
+  demo &&
+  process.env.NODE_ENV === "production" &&
+  process.env.HOSTED_DEMO_ENABLED === "true";
+if (demo && (process.env.NODE_ENV !== "production" || hostedDemo))
   await seed(db, readCatalogue);
 const app = createApp(db, { readCatalogue, hostedCatalogueUrl });
 const server = app.listen(Number(process.env.PORT ?? 4000), "0.0.0.0", () =>
@@ -30,6 +31,7 @@ const tick = async () => {
   try {
     await runJobs(db);
     await dispatchPush(db, sender);
+    if (hostedDemo) await refreshSampleGroups(db, readCatalogue, "missing");
   } catch (e) {
     console.error("Order job failed:", e);
   } finally {

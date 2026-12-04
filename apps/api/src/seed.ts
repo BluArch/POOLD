@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import type { Pool } from "mysql2/promise";
 import { insertDraft, insertItems } from "./order-model.js";
 import { itemFromUnits, type ItemInput } from "@poold/contracts";
+import { organizerClaimFunding } from "@poold/contracts/funding";
 import { database, execute, first, rows, transaction } from "./db.js";
 import {
   catalogueReader,
@@ -10,7 +11,39 @@ import {
 } from "./catalogue.js";
 import { AppError } from "./errors.js";
 import { notifyMembers } from "./notifications.js";
+import { invalidateApprovals } from "./payments/engine.js";
 import { passwordHash, token } from "./security.js";
+
+// Grow the basket in whole Costco packs, keeping prices and existing claims intact.
+function fundSamplePacks<
+  T extends Pick<
+    ItemInput,
+    "name" | "priceCents" | "packCount" | "sharesPerPack"
+  > & { mine?: number },
+>(items: T[], maxMembers: number) {
+  const packs = items.map((item) => ({ ...item }));
+  const byName = [...packs].sort((a, b) => a.name.localeCompare(b.name));
+  let missing = organizerClaimFunding(
+    packs.map((item) => ({
+      ...item,
+      mine: item.mine ?? 0,
+      selected: item.mine ?? 0,
+    })),
+    maxMembers,
+  ).additionalCents;
+  while (missing > 0) {
+    const eligible = byName.filter(
+      (item) => item.packCount < 100 && item.priceCents > 0,
+    );
+    if (!eligible.length) return null;
+    for (const item of eligible) {
+      item.packCount++;
+      missing -= item.priceCents;
+      if (missing <= 0) break;
+    }
+  }
+  return packs;
+}
 
 function sameSampleItems(current: any[], desired: ItemInput[]) {
   const currentKeys = current
@@ -21,7 +54,6 @@ function sameSampleItems(current: any[], desired: ItemInput[]) {
         item.pack_label,
         item.share_label,
         Number(item.shares_per_pack),
-        Number(item.pack_count),
         Number(item.price_cents),
         item.original_price_cents == null
           ? null
@@ -47,7 +79,6 @@ function sameSampleItems(current: any[], desired: ItemInput[]) {
         item.packLabel,
         item.shareLabel,
         item.sharesPerPack,
-        item.packCount,
         item.priceCents,
         item.priceCents,
         item.referenceShareCents,
@@ -164,42 +195,67 @@ export async function seed(
       "UPDATE users SET demo=FALSE WHERE id IN ('demo-alex','demo-priya')",
     );
   });
+  // Sample buyers already have a test card saved; Maya adds hers in the app.
+  for (const [who, last4] of [
+    ["jordan", "4242"],
+    ["alex", "4444"],
+    ["priya", "4242"],
+  ])
+    await execute(
+      db,
+      "INSERT IGNORE INTO payment_methods(user_id,brand,last4,outcome) VALUES(?,?,?,'ok')",
+      [`demo-${who}`, last4 === "4444" ? "Mastercard" : "Visa", last4],
+    );
+  await refreshSampleGroups(db, read, "startup");
+  console.log("Demo accounts ready: Maya and Jordan.");
+}
+
+export async function refreshSampleGroups(
+  db: Pool,
+  read: ReadCatalogue,
+  mode: "startup" | "missing",
+) {
+  // The seed opened these lists directly. Groups published through the app
+  // (including copies made with Repeat) have a publication timestamp.
+  const publicSample = `status='open' AND visibility='public' AND published_at IS NULL
+    AND pickup_location='UVic SUB main lobby' AND pickup_lat=48.4649 AND pickup_lng=-123.3089`;
+  const activeSample = `${publicSample} AND kind='community' AND deadline>UTC_TIMESTAMP(3)`;
   // Search terms and share sizes describe the sample baskets. Names, prices,
   // and pack sizes come from the same branch catalogue as the item picker.
-  const samples: [string, string[], "community" | "quick", [string, number][]][] =
+  let samples: [string, string, [string, number][]][] = [
     [
+      "Campus pantry run",
+      "demo-jordan",
       [
-        "Campus pantry run",
-        ["jordan"],
-        "community",
-        [
-          ["Kraft Dinner Original", 4],
-          ["diced tomatoes", 2],
-          ["Rice Krispies", 9],
-        ],
+        ["Kraft Dinner Original", 4],
+        ["diced tomatoes", 2],
+        ["Rice Krispies", 9],
       ],
+    ],
+    [
+      "Saturday essentials",
+      "demo-priya",
       [
-        "Roommate restock",
-        ["jordan"],
-        "community",
-        [
-          ["sandwich bags", 1],
-          ["soap", 4],
-          ["toothpaste", 1],
-        ],
+        ["noodles", 6],
+        ["Goldfish", 6],
+        ["Coca-Cola", 8],
       ],
-      [
-        "Saturday essentials",
-        ["priya", "jordan"],
-        "community",
-        [
-          ["noodles", 6],
-          ["Goldfish", 6],
-          ["Coca-Cola", 8],
-        ],
-      ],
-      ["Split a box of snack bars", ["jordan"], "quick", [["granola bars", 5]]],
-    ];
+    ],
+  ];
+  if (mode === "missing") {
+    const open = await rows(
+      db,
+      `SELECT organizer_id,name FROM orders WHERE ${activeSample}
+      AND organizer_id IN ('demo-jordan','demo-priya')`,
+    );
+    samples = samples.filter(
+      ([name, organizer]) =>
+        !open.some(
+          (group) => group.organizer_id === organizer && group.name === name,
+        ),
+    );
+    if (!samples.length) return;
+  }
   const branch = await first(
     db,
     `SELECT l.id,l.name AS location_name,r.name AS retailer_name
@@ -209,9 +265,17 @@ export async function seed(
   const branchStore = branch
     ? `${branch.retailer_name} · ${branch.location_name}`
     : null;
-  for (const [name, organizers, kind, searches] of samples) {
+  // Existing members can still access a retired sample through My groups.
+  if (mode === "startup")
+    await execute(
+      db,
+      `UPDATE orders SET visibility='private'
+    WHERE ${publicSample} AND organizer_id='demo-jordan' AND
+    ((kind='community' AND name IN ('Roommate restock','Saturday essentials')) OR
+     (kind='quick' AND name IN ('Split a box of snack bars','Split a box of Clif bars')))`,
+    );
+  for (const [name, organizerId, searches] of samples) {
     if (!branch) break;
-    const previousName = kind === "quick" ? "Split a box of Clif bars" : name;
     let sampleItems: ItemInput[];
     try {
       const matches = await Promise.all(
@@ -229,155 +293,148 @@ export async function seed(
       break;
     }
     if (!sampleItems.length) continue;
-    for (const who of organizers) {
+    await transaction(db, async (c) => {
+      // Serialize concurrent demo startups even when the template has no open run yet.
+      await first(c, "SELECT id FROM users WHERE id=? FOR UPDATE", [
+        organizerId,
+      ]);
       const existing = await first(
-        db,
-        `SELECT id,name,status,deadline,retailer_id,location_id,store,revision FROM orders
-         WHERE name IN (?,?) AND organizer_id=? ORDER BY (name=?) DESC,(status='open') DESC,created_at DESC LIMIT 1`,
-        [name, previousName, `demo-${who}`, name],
+        c,
+        `SELECT id,retailer_id,location_id,store,revision,max_members
+           FROM orders WHERE ${activeSample} AND organizer_id=? AND name=?
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [organizerId, name],
       );
-      // Financial history survives demo refreshes and process restarts.
-      if (
+      if (existing && mode === "missing") return;
+      const hasPaymentHistory =
         existing &&
         (await first(
-          db,
-          `SELECT 1 AS active WHERE
-        EXISTS(SELECT 1 FROM funding_batches WHERE order_id=?) OR
-        EXISTS(SELECT 1 FROM payments WHERE order_id=?) OR
-        EXISTS(SELECT 1 FROM authorization_quotes WHERE order_id=?)`,
+          c,
+          `SELECT 1 WHERE
+            EXISTS(SELECT 1 FROM funding_batches WHERE order_id=?) OR
+            EXISTS(SELECT 1 FROM payments WHERE order_id=?) OR
+            EXISTS(SELECT 1 FROM authorization_quotes WHERE order_id=?)`,
           [existing.id, existing.id, existing.id],
-        ))
-      )
-        continue;
-      // Keep the sample group and its memberships while it is active; reconcile
-      // its sample basket below. Recreate expired or finished groups.
-      const stale =
-        existing &&
-        (["completed", "cancelled", "locked"].includes(existing.status) ||
-          (existing.status === "open" &&
-            new Date(existing.deadline).getTime() < Date.now() + 6 * 3600000));
-      if (existing && !stale) {
-        if (["open", "draft"].includes(existing.status)) {
-          const currentItems = await rows(
-            db,
-            `SELECT name,category,pack_label,share_label,shares_per_pack,pack_count,
-            price_cents,original_price_cents,reference_share_cents,storage,portioning,
-            unit,pack_units,share_units,offer_id,offer_revision
-            FROM order_items WHERE order_id=?`,
-            [existing.id],
+        ));
+      if (existing && !hasPaymentHistory) {
+        const current = await rows(
+          c,
+          `SELECT i.*, COALESCE(s.quantity,0) AS organizer_quantity
+             FROM order_items i LEFT JOIN share_claims s ON s.item_id=i.id AND s.user_id=?
+             WHERE i.order_id=? ORDER BY i.name,i.id`,
+          [organizerId, existing.id],
+        );
+        const activity = await first(
+          c,
+          `SELECT 1 WHERE
+            EXISTS(SELECT 1 FROM share_claims s JOIN order_items i ON i.id=s.item_id WHERE i.order_id=? AND s.quantity>0) OR
+            EXISTS(SELECT 1 FROM product_requests WHERE order_id=?)`,
+          [existing.id, existing.id],
+        );
+
+        // Once buyers use a list, keep their item IDs, saved prices, and requests
+        // even if today's catalogue returns different products.
+        const replaceItems =
+          !activity && !sameSampleItems(current, sampleItems);
+        let changed = false;
+        if (replaceItems) {
+          const packs = fundSamplePacks(sampleItems, existing.max_members);
+          if (!packs) return;
+          await execute(c, "DELETE FROM order_items WHERE order_id=?", [
+            existing.id,
+          ]);
+          await insertItems(c, existing.id, packs, "costco", branch.id);
+          changed = true;
+        } else {
+          const available = current.filter(
+            (i) => i.available && i.shortfall_decision !== "skip",
           );
-          const itemsChanged = !sameSampleItems(currentItems, sampleItems);
-          const branchChanged =
-            existing.retailer_id !== "costco" ||
-            existing.location_id !== branch.id ||
-            existing.store !== branchStore;
-          if (itemsChanged || branchChanged || existing.name !== name) {
-            const nextRevision = Number(existing.revision) + 1;
-            await transaction(db, async (c) => {
-              if (itemsChanged) {
-                // Requests, claims, and approvals refer to the old sample basket.
-                await execute(
-                  c,
-                  "DELETE FROM product_requests WHERE order_id=?",
-                  [existing.id],
-                );
-                await execute(
-                  c,
-                  "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'request:%'",
-                  [existing.id],
-                );
-                await execute(
-                  c,
-                  "UPDATE payment_approvals SET status='revoked' WHERE order_id=? AND status='approved'",
-                  [existing.id],
-                );
-                await execute(c, "DELETE FROM order_items WHERE order_id=?", [
-                  existing.id,
-                ]);
-                await insertItems(
-                  c,
-                  existing.id,
-                  sampleItems,
-                  "costco",
-                  branch.id,
-                );
-                // A group from an older seed can lack its organizer membership.
-                await execute(
-                  c,
-                  "INSERT IGNORE INTO memberships(order_id,user_id) VALUES(?,?)",
-                  [existing.id, `demo-${who}`],
-                );
-                await execute(
-                  c,
-                  "UPDATE memberships SET packed=FALSE,arrived=FALSE,collected_at=NULL WHERE order_id=?",
-                  [existing.id],
-                );
-              }
-              await execute(
-                c,
-                "UPDATE orders SET name=?,store=?,retailer_id='costco',location_id=?,revision=? WHERE id=?",
-                [name, branchStore, branch.id, nextRevision, existing.id],
-              );
-              if (itemsChanged)
-                await notifyMembers(
-                  c,
-                  existing.id,
-                  "The demo sample items were refreshed. Your previous share claims and requests were reset; please review the group.",
-                  `demo-items:${existing.id}:${nextRevision}`,
-                );
-            });
+          const packs = fundSamplePacks(
+            available.map((i) => ({
+              id: i.id,
+              name: i.name,
+              priceCents: i.price_cents,
+              sharesPerPack: i.shares_per_pack,
+              packCount: i.pack_count,
+              mine: i.organizer_quantity,
+            })),
+            existing.max_members,
+          );
+          if (!packs) return;
+          for (const [index, item] of packs.entries()) {
+            if (item.packCount === available[index].pack_count) continue;
+            await execute(c, "UPDATE order_items SET pack_count=? WHERE id=?", [
+              item.packCount,
+              item.id,
+            ]);
+            changed = true;
           }
         }
-        continue;
+        await execute(
+          c,
+          "INSERT IGNORE INTO memberships(order_id,user_id) VALUES(?,?)",
+          [existing.id, organizerId],
+        );
+        if (
+          changed ||
+          existing.retailer_id !== "costco" ||
+          existing.location_id !== branch.id ||
+          existing.store !== branchStore
+        ) {
+          await execute(
+            c,
+            "UPDATE orders SET store=?,retailer_id='costco',location_id=?,revision=revision+1 WHERE id=?",
+            [branchStore, branch.id, existing.id],
+          );
+          await invalidateApprovals(c, existing.id);
+          if (activity)
+            await notifyMembers(
+              c,
+              existing.id,
+              "The sample group was updated. Your shares are saved. Please review your basket before closing.",
+              `demo-items:${existing.id}:${Number(existing.revision) + 1}`,
+            );
+        }
+        return;
       }
-      if (existing) {
-        await execute(db, "DELETE FROM collection_tokens WHERE order_id=?", [
+      const maxMembers = 6;
+      const packs = fundSamplePacks(sampleItems, maxMembers);
+      if (!packs) return;
+      // A legacy open sample can already have payment records. Keep that run
+      // accessible to its members and open a separate public list for visitors.
+      if (existing)
+        await execute(c, "UPDATE orders SET visibility='private' WHERE id=?", [
           existing.id,
         ]);
-        await execute(db, "DELETE FROM orders WHERE id=?", [existing.id]);
-      }
-      const at = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
-      await transaction(db, async (c) => {
-        const oid = await insertDraft(
-          c,
-          {
-            name,
-            store: branchStore!,
-            retailerId: "costco",
-            locationId: branch.id,
-            kind,
-            visibility: "public",
-            maxMembers: 6,
-            // Three days to join, so sample groups last through a class demo.
-            deadline: at(72),
-            purchaseAt: at(74),
-            pickupAt: at(76),
-            pickupEnd: at(78),
-            pickupLocation: "UVic SUB main lobby",
-            pickupLat: 48.4649,
-            pickupLng: -123.3089,
-            publicPickup: true,
-            cadence: "once",
-            items: sampleItems,
-          },
-          `demo-${who}`,
-        );
-        await execute(c, "UPDATE orders SET status='open' WHERE id=?", [oid]);
-      });
-    }
+      const at = (h: number) =>
+        new Date(Date.now() + h * 3600000).toISOString();
+      const oid = await insertDraft(
+        c,
+        {
+          name,
+          store: branchStore!,
+          retailerId: "costco",
+          locationId: branch.id,
+          kind: "community",
+          visibility: "public",
+          maxMembers,
+          // Three days to join, so sample groups last through a class demo.
+          deadline: at(72),
+          purchaseAt: at(74),
+          pickupAt: at(76),
+          pickupEnd: at(78),
+          pickupLocation: "UVic SUB main lobby",
+          pickupLat: 48.4649,
+          pickupLng: -123.3089,
+          publicPickup: true,
+          cadence: "once",
+          items: packs,
+        },
+        organizerId,
+      );
+      await execute(c, "UPDATE orders SET status='open' WHERE id=?", [oid]);
+    });
   }
-  // Sample buyers already have a test card saved; Maya adds hers in the app.
-  for (const [who, last4] of [
-    ["jordan", "4242"],
-    ["alex", "4444"],
-    ["priya", "4242"],
-  ])
-    await execute(
-      db,
-      "INSERT IGNORE INTO payment_methods(user_id,brand,last4,outcome) VALUES(?,?,?,'ok')",
-      [`demo-${who}`, last4 === "4444" ? "Mastercard" : "Visa", last4],
-    );
-  console.log("Demo accounts ready: Maya and Jordan.");
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const db = database();

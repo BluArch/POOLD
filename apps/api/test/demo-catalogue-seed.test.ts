@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { organizerClaimFunding } from "@poold/contracts/funding";
 import { database, execute, first, rows } from "../src/db.js";
 import { migrate } from "../src/migrate.js";
 import { catalogueReader, packPrice } from "../src/catalogue.js";
@@ -68,7 +69,7 @@ test("demo sample items prefer eligible products in the configured database and 
   }
 });
 
-test("demo seeding refreshes existing sample items and resets their claims and requests", async () => {
+test("seeding expands an underfunded active sample in place and preserves buyer claims and requests", async () => {
   assert.ok(process.env.TEST_DATABASE_URL?.endsWith("/poold_test"));
   const db = database(process.env.TEST_DATABASE_URL);
   const source = randomUUID();
@@ -107,7 +108,7 @@ test("demo seeding refreshes existing sample items and resets their claims and r
     await seed(db);
     const group = await first(
       db,
-      "SELECT id,revision FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan'",
+      "SELECT id,revision FROM orders WHERE name='Campus pantry run' AND organizer_id='demo-jordan' AND status='open' AND deadline>UTC_TIMESTAMP(3) ORDER BY created_at DESC LIMIT 1",
     );
     assert.ok(group);
     groupId = group.id;
@@ -131,10 +132,11 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       [groupId],
     );
     const beforeRefresh = await rows(db, "SELECT id FROM order_items WHERE order_id=?", [groupId]);
+    await execute(db, "UPDATE order_items SET pack_count=1 WHERE order_id=?", [groupId]);
     const oldItem = await first(
       db,
-      "SELECT id,name FROM order_items WHERE order_id=? ORDER BY name LIMIT 1",
-      [groupId],
+      "SELECT id,name FROM order_items WHERE order_id=? AND offer_id=?",
+      [groupId, offer],
     );
     assert.ok(oldItem);
     changedItemId = oldItem.id;
@@ -163,6 +165,9 @@ test("demo seeding refreshes existing sample items and resets their claims and r
       VALUES(?,'demo-maya',1) ON DUPLICATE KEY UPDATE quantity=1`,
       [changedItemId],
     );
+    await execute(db, `INSERT INTO share_claims(item_id,user_id,quantity)
+      SELECT id,'demo-jordan',shares_per_pack-1 FROM order_items WHERE id=? AND shares_per_pack>1`,
+      [changedItemId]);
     await execute(
       db,
       `INSERT INTO product_requests(id,creator_id,name,normalized_name,note,order_id)
@@ -174,12 +179,17 @@ test("demo seeding refreshes existing sample items and resets their claims and r
 
     const refreshed = await rows(
       db,
-      `SELECT name,offer_id FROM order_items WHERE order_id=?`,
+      `SELECT i.id,i.name,i.offer_id,i.price_cents AS priceCents,i.pack_count AS packCount,
+       i.shares_per_pack AS sharesPerPack,COALESCE(s.quantity,0) AS mine
+       FROM order_items i LEFT JOIN share_claims s ON s.item_id=i.id AND s.user_id='demo-jordan'
+       WHERE i.order_id=?`,
       [groupId],
     );
     assert.equal(refreshed.length, beforeRefresh.length);
     assert.ok(refreshed.some((item) => item.offer_id === offer));
-    assert.ok(refreshed.every((item) => item.name !== "Legacy sample item"));
+    assert.ok(refreshed.some((item) => item.id === changedItemId && item.name === "Legacy sample item"));
+    assert.equal(organizerClaimFunding(refreshed.map(i => ({...i, selected:i.mine})), 6).additionalCents, 0);
+    await seed(db);
     assert.equal(
       Number((await first(db, "SELECT revision FROM orders WHERE id=?", [groupId])).revision),
       Number(group.revision) + 1,
@@ -191,21 +201,21 @@ test("demo seeding refreshes existing sample items and resets their claims and r
         [groupId],
       ),
     );
-    assert.equal(
+    assert.ok(
       await first(
         db,
         "SELECT id FROM product_requests WHERE order_id=?",
         [groupId],
       ),
-      undefined,
     );
     const claims = await rows(
       db,
-      `SELECT c.user_id FROM share_claims c JOIN order_items i ON i.id=c.item_id
+      `SELECT c.user_id,c.item_id,c.quantity FROM share_claims c JOIN order_items i ON i.id=c.item_id
       WHERE i.order_id=?`,
       [groupId],
     );
-    assert.deepEqual(claims, []);
+    assert.ok(claims.some(c => c.user_id === "demo-maya" && c.item_id === changedItemId && c.quantity === 1));
+    assert.ok(claims.some(c => c.user_id === "demo-jordan" && c.item_id === changedItemId && c.quantity > 0));
   } finally {
     try {
       if (migrated) {
@@ -218,12 +228,14 @@ test("demo seeding refreshes existing sample items and resets their claims and r
             "DELETE FROM notifications WHERE order_id=? AND event_key LIKE 'demo-items:%'",
             [groupId],
           );
-          if (changedItemId && changedItemName)
+          if (changedItemId && changedItemName) {
+            await execute(db, "DELETE FROM share_claims WHERE item_id=? AND user_id='demo-jordan'", [changedItemId]);
             await execute(
               db,
               "UPDATE order_items SET name=? WHERE id=?",
               [changedItemName, changedItemId],
             );
+          }
           if (addedMaya)
             await execute(
               db,
