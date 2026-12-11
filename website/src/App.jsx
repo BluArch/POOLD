@@ -1,5 +1,50 @@
 import "./App.css";
 
+const screens = {
+  discover: {
+    file: "find-a-group",
+    alt: "POOLD buyer home showing open Costco groups near UVic",
+  },
+  create: {
+    file: "create-a-group",
+    alt: "New group form for Campus pantry run with the Costco store and public group option selected",
+    caption: "Create a group order",
+  },
+  list: {
+    file: "group-list",
+    alt: "Campus pantry run showing the pickup details and share prices for Costco cereal, diced tomatoes, and macaroni and cheese",
+    caption: "Browse the group’s list",
+  },
+  shares: {
+    file: "choose-shares",
+    alt: "Buyer selecting one share of Kirkland Signature Organic Diced Tomatoes and reviewing the estimated basket total",
+    caption: "Choose your shares",
+  },
+  pickup: {
+    file: "campus-pickup",
+    alt: "Buyer’s pickup screen with a sample QR code and the items in their bag",
+    caption: "Collect your bag on campus",
+  },
+  organizer: {
+    file: "organizer-home",
+    alt: "POOLD organizer home with group counts and a button to start a group",
+  },
+};
+
+function PhoneScreenshot({ screen, eager = false }) {
+  return (
+    <div className="phone-frame">
+      <img
+        src={`/images/${screen.file}.webp`}
+        alt={screen.alt}
+        width="780"
+        height="1688"
+        loading={eager ? "eager" : "lazy"}
+      />
+    </div>
+  );
+}
+
 function App() {
   return (
     <div className="site" id="top">
@@ -7,6 +52,7 @@ function App() {
         <div className="brand">POOLD</div>
 
         <div className="nav-links">
+          <a href="#savings">Savings &amp; Rewards</a>
           <a href="#how-it-works">How It Works</a>
           <a href="#journey">Journey</a>
           <a href="#features">Features</a>
@@ -30,9 +76,9 @@ function App() {
               lower prices without buying or storing more than they need.
             </p> */}
             <p className="hero-description">
-              POOLD helps UVic students access bulk savings by splitting large
-              purchases with people nearby, taking only the share they need, and
-              picking it up on campus.
+              Split Costco packs with other UVic students and pick up your share
+              on campus. Already heading to Costco? Earn a reward for shopping
+              for the group.
             </p>
 
             <div className="hero-buttons">
@@ -50,25 +96,43 @@ function App() {
           </div>
 
           <div className="hero-image">
-            <img
-              src="/images/Communities_Page3.png"
-              alt="POOLD community orders screen"
-            />
+            <PhoneScreenshot screen={screens.discover} eager />
           </div>
         </section>
 
-        <section className="section intro">
-          <p className="section-label">WHAT IS POOLD?</p>
+        <section className="section value-section" id="savings" aria-labelledby="value-title">
+          <h2 id="value-title">What a shared Costco run is worth.</h2>
 
-          <h2>Bulk prices without the bulk commitment.</h2>
+          <div className="value-grid">
+            <div className="value-card">
+              <h3>What buyers save</h3>
+              <p className="value-amount buyer-savings">
+                <strong>About 15%</strong>{" "}
+                <span>Average savings at checkout</span>
+              </p>
+              <p>
+                We compared 550 Costco items with prices at three Victoria stores.
+                With POOLD’s 15% markup included, buyers saved <strong>19% on average</strong> before the service fee.
+              </p>
+              <p className="value-example">
+                At that average, a <strong>$100</strong> basket costs $81 through POOLD.
+                With the 5% service fee, you’d pay <strong>$85.05</strong>.
+              </p>
+            </div>
 
-          <p>
-            Buying in bulk can lower the price per item, but large quantities,
-            storage limitations, and coordinating with other people can make it
-            inconvenient. POOLD organizes the process by helping communities
-            create shared orders, claim individual quantities, and coordinate
-            pickup.
-          </p>
+            <div className="value-card organizer-value">
+              <h3>What organizers earn</h3>
+              <p className="value-amount"><strong>$50</strong> minimum per completed run</p>
+              <p>
+                The pilot reward is $50 or 10% of what the buyers’ groceries
+                cost at Costco, whichever is higher. Shopping funds arrive before
+                the trip. You earn the reward after the last pickup.
+              </p>
+              <p className="value-example">
+                If buyers’ shares cost <strong>$600</strong> at Costco, your reward is <strong>$60</strong>.
+              </p>
+            </div>
+          </div>
         </section>
 
         <section className="section" id="how-it-works">
@@ -412,37 +476,12 @@ function App() {
           <h2>From group creation to pickup.</h2>
 
           <div className="screenshots">
-            <div className="screenshot-card">
-              <img
-                src="/images/Communities_Page3.png"
-                alt="POOLD communities page"
-              />
-              <p>Discover community orders</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Group_Creation3.png"
-                alt="POOLD group creation screen"
-              />
-              <p>Create a group order</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Review_orders3.png"
-                alt="POOLD review orders screen"
-              />
-              <p>Review individual orders</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Pickup_Orders3.png"
-                alt="POOLD pickup screen"
-              />
-              <p>Coordinate pickup</p>
-            </div>
+            {[screens.create, screens.list, screens.shares, screens.pickup].map((screen) => (
+              <figure className="screenshot-card" key={screen.file}>
+                <PhoneScreenshot screen={screen} />
+                <figcaption>{screen.caption}</figcaption>
+              </figure>
+            ))}
           </div>
         </section>
 
@@ -477,10 +516,7 @@ function App() {
           </div>
 
           <div className="mvp-phone">
-            <img
-              src="/images/Community_Example3.png"
-              alt="POOLD mobile app"
-            />
+            <PhoneScreenshot screen={screens.organizer} />
           </div>
         </section>
 
