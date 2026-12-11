@@ -1,5 +1,50 @@
 import "./App.css";
 
+const screens = {
+  discover: {
+    file: "find-a-group",
+    alt: "POOLD buyer home showing open Costco groups near UVic",
+  },
+  create: {
+    file: "create-a-group",
+    alt: "New group form for Campus pantry run with the Costco store and public group option selected",
+    caption: "Create a group order",
+  },
+  list: {
+    file: "group-list",
+    alt: "Campus pantry run showing the pickup details and share prices for Costco cereal, diced tomatoes, and macaroni and cheese",
+    caption: "Browse the group’s list",
+  },
+  shares: {
+    file: "choose-shares",
+    alt: "Buyer selecting one share of Kirkland Signature Organic Diced Tomatoes and reviewing the estimated basket total",
+    caption: "Choose your shares",
+  },
+  pickup: {
+    file: "campus-pickup",
+    alt: "Buyer’s pickup screen with a sample QR code and the items in their bag",
+    caption: "Collect your bag on campus",
+  },
+  organizer: {
+    file: "organizer-home",
+    alt: "POOLD organizer home with group counts and a button to start a group",
+  },
+};
+
+function PhoneScreenshot({ screen, eager = false }) {
+  return (
+    <div className="phone-frame">
+      <img
+        src={`/images/${screen.file}.webp`}
+        alt={screen.alt}
+        width="780"
+        height="1688"
+        loading={eager ? "eager" : "lazy"}
+      />
+    </div>
+  );
+}
+
 function App() {
   return (
     <div className="site" id="top">
@@ -50,10 +95,7 @@ function App() {
           </div>
 
           <div className="hero-image">
-            <img
-              src="/images/Communities_Page3.png"
-              alt="POOLD community orders screen"
-            />
+            <PhoneScreenshot screen={screens.discover} eager />
           </div>
         </section>
 
@@ -412,37 +454,12 @@ function App() {
           <h2>From group creation to pickup.</h2>
 
           <div className="screenshots">
-            <div className="screenshot-card">
-              <img
-                src="/images/Communities_Page3.png"
-                alt="POOLD communities page"
-              />
-              <p>Discover community orders</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Group_Creation3.png"
-                alt="POOLD group creation screen"
-              />
-              <p>Create a group order</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Review_orders3.png"
-                alt="POOLD review orders screen"
-              />
-              <p>Review individual orders</p>
-            </div>
-
-            <div className="screenshot-card">
-              <img
-                src="/images/Pickup_Orders3.png"
-                alt="POOLD pickup screen"
-              />
-              <p>Coordinate pickup</p>
-            </div>
+            {[screens.create, screens.list, screens.shares, screens.pickup].map((screen) => (
+              <figure className="screenshot-card" key={screen.file}>
+                <PhoneScreenshot screen={screen} />
+                <figcaption>{screen.caption}</figcaption>
+              </figure>
+            ))}
           </div>
         </section>
 
@@ -477,10 +494,7 @@ function App() {
           </div>
 
           <div className="mvp-phone">
-            <img
-              src="/images/Community_Example3.png"
-              alt="POOLD mobile app"
-            />
+            <PhoneScreenshot screen={screens.organizer} />
           </div>
         </section>
 
