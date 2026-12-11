@@ -52,6 +52,7 @@ function App() {
         <div className="brand">POOLD</div>
 
         <div className="nav-links">
+          <a href="#savings">Savings &amp; Rewards</a>
           <a href="#how-it-works">How It Works</a>
           <a href="#journey">Journey</a>
           <a href="#features">Features</a>
@@ -75,9 +76,9 @@ function App() {
               lower prices without buying or storing more than they need.
             </p> */}
             <p className="hero-description">
-              POOLD helps UVic students access bulk savings by splitting large
-              purchases with people nearby, taking only the share they need, and
-              picking it up on campus.
+              Split Costco packs with other UVic students and pick up your share
+              on campus. Already heading to Costco? Earn a reward for shopping
+              for the group.
             </p>
 
             <div className="hero-buttons">
@@ -99,18 +100,39 @@ function App() {
           </div>
         </section>
 
-        <section className="section intro">
-          <p className="section-label">WHAT IS POOLD?</p>
+        <section className="section value-section" id="savings" aria-labelledby="value-title">
+          <h2 id="value-title">What a shared Costco run is worth.</h2>
 
-          <h2>Bulk prices without the bulk commitment.</h2>
+          <div className="value-grid">
+            <div className="value-card">
+              <h3>What buyers save</h3>
+              <p className="value-amount buyer-savings">
+                <strong>About 15%</strong>{" "}
+                <span>Average savings at checkout</span>
+              </p>
+              <p>
+                We compared 550 Costco items with prices at three Victoria stores.
+                With POOLD’s 15% markup included, buyers saved <strong>19% on average</strong> before the service fee.
+              </p>
+              <p className="value-example">
+                At that average, a <strong>$100</strong> basket costs $81 through POOLD.
+                With the 5% service fee, you’d pay <strong>$85.05</strong>.
+              </p>
+            </div>
 
-          <p>
-            Buying in bulk can lower the price per item, but large quantities,
-            storage limitations, and coordinating with other people can make it
-            inconvenient. POOLD organizes the process by helping communities
-            create shared orders, claim individual quantities, and coordinate
-            pickup.
-          </p>
+            <div className="value-card organizer-value">
+              <h3>What organizers earn</h3>
+              <p className="value-amount"><strong>$50</strong> minimum per completed run</p>
+              <p>
+                The pilot reward is $50 or 10% of what the buyers’ groceries
+                cost at Costco, whichever is higher. Shopping funds arrive before
+                the trip. You earn the reward after the last pickup.
+              </p>
+              <p className="value-example">
+                If buyers’ shares cost <strong>$600</strong> at Costco, your reward is <strong>$60</strong>.
+              </p>
+            </div>
+          </div>
         </section>
 
         <section className="section" id="how-it-works">
